@@ -143,8 +143,12 @@ DELETE FROM durable.outbox_events WHERE id IN (
     LIMIT sqlc.arg(lim)::integer);
 
 -- name: DeadEvents :many
-SELECT id, topic, type, attempts, coalesce(last_error, '')::text AS last_error
-FROM durable.outbox_events WHERE status = 'dead' ORDER BY created_at LIMIT sqlc.arg(lim)::integer;
+-- topic '' lists every topic. Ordered by when the event died (updated_at,
+-- which PurgeDead's cutoff also uses), served by outbox_events_dead_idx.
+SELECT id, topic, type, attempts, coalesce(last_error, '')::text AS last_error, updated_at AS died_at
+FROM durable.outbox_events
+WHERE status = 'dead' AND (sqlc.arg(topic)::text = '' OR topic = sqlc.arg(topic)::text)
+ORDER BY updated_at, id LIMIT sqlc.arg(lim)::integer;
 
 -- name: RequeueDeadEvent :execrows
 UPDATE durable.outbox_events SET status = 'pending', attempts = 0, run_at = clock_timestamp(), updated_at = now()
