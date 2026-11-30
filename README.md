@@ -170,7 +170,7 @@ Install each helper using its full module path, for example
 | [postgres/ab](postgres/ab/README.md) | Two-variant experiments, sticky assignment, conversion recording and result interpretation. |
 | [postgres/bandit](postgres/bandit/README.md) | Bandit policies, durable experiments, simulations and a local results dashboard. |
 | [postgres/dbt](postgres/dbt/README.md) | Struct-driven PostgreSQL templates and scanning. |
-| [postgres/durable](postgres/durable/README.md) | Experimental: leases, advisory locks, idempotency keys, jobs, ordered outbox/inbox, scheduler and cache on one engine. Replaces the former standalone `lease`, `lock`, `idempotent`, `jobs`, `outbox`, `inbox` and `cache` modules. |
+| [postgres/durable](postgres/durable/README.md) | Experimental: leases, advisory locks, idempotency keys, jobs, ordered outbox/inbox, scheduler and cache on one engine. Replaces the former standalone `lease`, `lock`, `idempotent`, `jobs`, `outbox`, `inbox` and `cache` modules ([migration guide](postgres/durable/docs/migrating.md)). |
 | [postgres/jsonb](postgres/jsonb/README.md) | Typed scanning of JSON query results. |
 | [postgres/violations](postgres/violations/README.md) | Classify PostgreSQL errors from `lib/pq`. |
 | [engine/sqlite](engine/sqlite/README.md) | SQLite pool defaults and JSON containment function. |
