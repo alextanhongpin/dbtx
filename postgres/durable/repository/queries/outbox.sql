@@ -24,24 +24,15 @@ LIMIT 100 FOR UPDATE SKIP LOCKED;
 
 -- name: ClaimUnorderedEvents :many
 -- limits maps each topic to its batch size, so every topic gets its own
--- limit in one statement. Columns other than token and attempts are
--- immutable, so reading them next to the grant in one statement is safe.
-SELECT g.id::uuid AS id, g.token::bigint AS token, g.attempts::integer AS attempts,
-       e.topic, e.type, coalesce(e.partition_key, '')::text AS partition_key,
-       e.headers, e.payload, e.max_attempts, e.run_at
-FROM durable.lease_grant('durable.outbox_events', ARRAY(
-        SELECT x.id FROM jsonb_each_text(sqlc.arg(limits)::jsonb) AS t(topic, lim)
-        CROSS JOIN LATERAL (
-            SELECT c.id FROM durable.outbox_events c
-            WHERE c.aggregate_key IS NULL AND c.topic = t.topic
-              AND ((c.status = 'pending' AND c.run_at <= now())
-                OR (c.status = 'running' AND c.lease_expires_at <= now() AND c.attempts < c.max_attempts))
-            ORDER BY c.run_at, c.id
-            LIMIT t.lim::integer
-            FOR UPDATE SKIP LOCKED) x),
-    sqlc.arg(owner_id)::text, sqlc.arg(ttl_us)::bigint, 'pending', 'running', true) g
-JOIN durable.outbox_events e ON e.id = g.id
-ORDER BY e.run_at, e.id;
+-- limit in one statement. The claim lives in durable.claim_unordered_events
+-- so it is planned with jit = off (see schema.sql). Columns other than token
+-- and attempts are immutable, so reading them next to the grant is safe.
+SELECT c.id::uuid AS id, c.token::bigint AS token, c.attempts::integer AS attempts,
+       c.topic::text AS topic, c.type::text AS type, c.partition_key::text AS partition_key,
+       c.headers::jsonb AS headers, c.payload::jsonb AS payload,
+       c.max_attempts::integer AS max_attempts, c.run_at::timestamptz AS run_at
+FROM durable.claim_unordered_events(sqlc.arg(limits)::jsonb, sqlc.arg(owner_id)::text,
+                                    sqlc.arg(ttl_us)::bigint) c;
 
 -- name: MarkEventsPublished :execrows
 -- Owner match is enough (D7): while it matches, no other relay reclaimed them.
@@ -141,6 +132,16 @@ DELETE FROM durable.outbox_events WHERE id IN (
     WHERE e.status = 'published' AND e.published_at < sqlc.arg(cutoff)::timestamptz
     LIMIT sqlc.arg(lim)::integer);
 
+-- name: PurgeDeadEvents :execrows
+-- Only unordered events reach status dead; ordered heads stay pending in a
+-- blocked or stopped stream. topic '' purges every topic.
+DELETE FROM durable.outbox_events WHERE id IN (
+    SELECT e.id FROM durable.outbox_events e
+    WHERE e.status = 'dead' AND e.aggregate_key IS NULL
+      AND e.updated_at < sqlc.arg(cutoff)::timestamptz
+      AND (sqlc.arg(topic)::text = '' OR e.topic = sqlc.arg(topic)::text)
+    LIMIT sqlc.arg(lim)::integer);
+
 -- name: DeadEvents :many
 SELECT id, topic, type, attempts, coalesce(last_error, '')::text AS last_error
 FROM durable.outbox_events WHERE status = 'dead' ORDER BY created_at LIMIT sqlc.arg(lim)::integer;
@@ -151,9 +152,14 @@ WHERE id = sqlc.arg(id) AND status = 'dead';
 
 -- name: CountEvents :one
 -- topic '' counts every topic.
-SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
-       count(*) FILTER (WHERE status = 'running')::bigint AS running,
-       count(*) FILTER (WHERE status = 'dead')::bigint AS dead
-FROM durable.outbox_events
-WHERE status IN ('pending', 'running', 'dead')
-  AND (sqlc.arg(topic)::text = '' OR topic = sqlc.arg(topic)::text);
+-- Unpublished and dead rows are counted separately so each scan stays on its
+-- partial indexes and dead events never inflate the pending/running scan.
+SELECT u.pending, u.running,
+       (SELECT count(*) FROM durable.outbox_events d
+        WHERE d.status = 'dead'
+          AND (sqlc.arg(topic)::text = '' OR d.topic = sqlc.arg(topic)::text))::bigint AS dead
+FROM (SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+             count(*) FILTER (WHERE status = 'running')::bigint AS running
+      FROM durable.outbox_events
+      WHERE status IN ('pending', 'running')
+        AND (sqlc.arg(topic)::text = '' OR topic = sqlc.arg(topic)::text)) u;

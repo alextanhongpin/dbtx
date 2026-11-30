@@ -40,8 +40,9 @@ type Querier interface {
 	// (attempts counts consecutive failures of the head event).
 	ClaimStreams(ctx context.Context, arg ClaimStreamsParams) ([]ClaimStreamsRow, error)
 	// limits maps each topic to its batch size, so every topic gets its own
-	// limit in one statement. Columns other than token and attempts are
-	// immutable, so reading them next to the grant in one statement is safe.
+	// limit in one statement. The claim lives in durable.claim_unordered_events
+	// so it is planned with jit = off (see schema.sql). Columns other than token
+	// and attempts are immutable, so reading them next to the grant is safe.
 	ClaimUnorderedEvents(ctx context.Context, arg ClaimUnorderedEventsParams) ([]ClaimUnorderedEventsRow, error)
 	ClockTimestamp(ctx context.Context) (time.Time, error)
 	// Tombstones a fresh value equal (as jsonb) to old, with a new version (D17).
@@ -49,6 +50,8 @@ type Querier interface {
 	// Replaces a fresh value equal (as jsonb) to old, with a new version.
 	CompareAndSwapCacheEntry(ctx context.Context, arg CompareAndSwapCacheEntryParams) (int64, error)
 	// topic '' counts every topic.
+	// Unpublished and dead rows are counted separately so each scan stays on its
+	// partial indexes and dead events never inflate the pending/running scan.
 	CountEvents(ctx context.Context, topic string) (CountEventsRow, error)
 	CurrentLockTimeout(ctx context.Context) (string, error)
 	DeadEvents(ctx context.Context, lim int32) ([]DeadEventsRow, error)
@@ -121,6 +124,9 @@ type Querier interface {
 	// Same key rule as PurgeExecutions: a remembered key never loses its result.
 	PurgeArchivedExecutions(ctx context.Context, arg PurgeArchivedExecutionsParams) (int64, error)
 	PurgeCache(ctx context.Context, lim int32) (int64, error)
+	// Only unordered events reach status dead; ordered heads stay pending in a
+	// blocked or stopped stream. topic '' purges every topic.
+	PurgeDeadEvents(ctx context.Context, arg PurgeDeadEventsParams) (int64, error)
 	PurgeExecutions(ctx context.Context, arg PurgeExecutionsParams) (int64, error)
 	PurgeInboxMessages(ctx context.Context, arg PurgeInboxMessagesParams) (int64, error)
 	PurgeKeys(ctx context.Context, lim int32) (int64, error)

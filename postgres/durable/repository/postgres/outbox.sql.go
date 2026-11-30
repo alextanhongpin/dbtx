@@ -109,22 +109,12 @@ func (q *Queries) ClaimStreams(ctx context.Context, arg ClaimStreamsParams) ([]C
 }
 
 const claimUnorderedEvents = `-- name: ClaimUnorderedEvents :many
-SELECT g.id::uuid AS id, g.token::bigint AS token, g.attempts::integer AS attempts,
-       e.topic, e.type, coalesce(e.partition_key, '')::text AS partition_key,
-       e.headers, e.payload, e.max_attempts, e.run_at
-FROM durable.lease_grant('durable.outbox_events', ARRAY(
-        SELECT x.id FROM jsonb_each_text($1::jsonb) AS t(topic, lim)
-        CROSS JOIN LATERAL (
-            SELECT c.id FROM durable.outbox_events c
-            WHERE c.aggregate_key IS NULL AND c.topic = t.topic
-              AND ((c.status = 'pending' AND c.run_at <= now())
-                OR (c.status = 'running' AND c.lease_expires_at <= now() AND c.attempts < c.max_attempts))
-            ORDER BY c.run_at, c.id
-            LIMIT t.lim::integer
-            FOR UPDATE SKIP LOCKED) x),
-    $2::text, $3::bigint, 'pending', 'running', true) g
-JOIN durable.outbox_events e ON e.id = g.id
-ORDER BY e.run_at, e.id
+SELECT c.id::uuid AS id, c.token::bigint AS token, c.attempts::integer AS attempts,
+       c.topic::text AS topic, c.type::text AS type, c.partition_key::text AS partition_key,
+       c.headers::jsonb AS headers, c.payload::jsonb AS payload,
+       c.max_attempts::integer AS max_attempts, c.run_at::timestamptz AS run_at
+FROM durable.claim_unordered_events($1::jsonb, $2::text,
+                                    $3::bigint) c
 `
 
 type ClaimUnorderedEventsParams struct {
@@ -147,8 +137,9 @@ type ClaimUnorderedEventsRow struct {
 }
 
 // limits maps each topic to its batch size, so every topic gets its own
-// limit in one statement. Columns other than token and attempts are
-// immutable, so reading them next to the grant in one statement is safe.
+// limit in one statement. The claim lives in durable.claim_unordered_events
+// so it is planned with jit = off (see schema.sql). Columns other than token
+// and attempts are immutable, so reading them next to the grant is safe.
 func (q *Queries) ClaimUnorderedEvents(ctx context.Context, arg ClaimUnorderedEventsParams) ([]ClaimUnorderedEventsRow, error) {
 	rows, err := q.db.QueryContext(ctx, claimUnorderedEvents, arg.Limits, arg.OwnerID, arg.TtlUs)
 	if err != nil {
@@ -184,12 +175,15 @@ func (q *Queries) ClaimUnorderedEvents(ctx context.Context, arg ClaimUnorderedEv
 }
 
 const countEvents = `-- name: CountEvents :one
-SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
-       count(*) FILTER (WHERE status = 'running')::bigint AS running,
-       count(*) FILTER (WHERE status = 'dead')::bigint AS dead
-FROM durable.outbox_events
-WHERE status IN ('pending', 'running', 'dead')
-  AND ($1::text = '' OR topic = $1::text)
+SELECT u.pending, u.running,
+       (SELECT count(*) FROM durable.outbox_events d
+        WHERE d.status = 'dead'
+          AND ($1::text = '' OR d.topic = $1::text))::bigint AS dead
+FROM (SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+             count(*) FILTER (WHERE status = 'running')::bigint AS running
+      FROM durable.outbox_events
+      WHERE status IN ('pending', 'running')
+        AND ($1::text = '' OR topic = $1::text)) u
 `
 
 type CountEventsRow struct {
@@ -199,6 +193,8 @@ type CountEventsRow struct {
 }
 
 // topic ” counts every topic.
+// Unpublished and dead rows are counted separately so each scan stays on its
+// partial indexes and dead events never inflate the pending/running scan.
 func (q *Queries) CountEvents(ctx context.Context, topic string) (CountEventsRow, error) {
 	row := q.db.QueryRowContext(ctx, countEvents, topic)
 	var i CountEventsRow
@@ -582,6 +578,31 @@ func (q *Queries) OldestRetainedSeq(ctx context.Context, arg OldestRetainedSeqPa
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
+}
+
+const purgeDeadEvents = `-- name: PurgeDeadEvents :execrows
+DELETE FROM durable.outbox_events WHERE id IN (
+    SELECT e.id FROM durable.outbox_events e
+    WHERE e.status = 'dead' AND e.aggregate_key IS NULL
+      AND e.updated_at < $1::timestamptz
+      AND ($2::text = '' OR e.topic = $2::text)
+    LIMIT $3::integer)
+`
+
+type PurgeDeadEventsParams struct {
+	Cutoff time.Time
+	Topic  string
+	Lim    int32
+}
+
+// Only unordered events reach status dead; ordered heads stay pending in a
+// blocked or stopped stream. topic ” purges every topic.
+func (q *Queries) PurgeDeadEvents(ctx context.Context, arg PurgeDeadEventsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, purgeDeadEvents, arg.Cutoff, arg.Topic, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const purgePublishedEvents = `-- name: PurgePublishedEvents :execrows
