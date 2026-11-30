@@ -4,7 +4,8 @@ Status: **experimental.** Every package below is implemented and tested
 against PostgreSQL, but the API may still change. It replaces the former
 standalone `postgres/lease`, `idempotent`, `jobs`, `outbox`, `inbox`, `lock` and
 `cache` modules, which were removed from this repository; their tagged versions
-remain available from the Go module proxy. Known gaps against those modules are
+remain available from the Go module proxy. To move off them, see the
+[migration guide](docs/migrating.md). Known gaps against those modules are
 listed in [TODO](TODO.md#parity-gaps-with-the-removed-modules).
 
 One module for durable work on PostgreSQL, built on one shared lease engine,
@@ -25,7 +26,8 @@ namespace and key instead) and one error vocabulary:
 
 Docs, in `docs/`: [learning guide](docs/learning-guide.md) (start here),
 [design](docs/design.md), [decisions](docs/decisions.md),
-[failure modes](docs/failure-modes.md), [scenarios](docs/scenarios.md).
+[failure modes](docs/failure-modes.md), [scenarios](docs/scenarios.md),
+[migrating from the removed modules](docs/migrating.md).
 Plan and follow-ups: [TODO](TODO.md).
 
 ## Requirements and setup
