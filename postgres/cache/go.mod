@@ -1,3 +1,5 @@
+// Deprecated: use github.com/alextanhongpin/dbtx/postgres/durable/cache. This module is no longer developed; see
+// https://github.com/alextanhongpin/dbtx/blob/master/postgres/durable/docs/migrating.md
 module github.com/alextanhongpin/dbtx/postgres/cache
 
 go 1.27.0

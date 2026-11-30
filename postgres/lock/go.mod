@@ -1,3 +1,5 @@
+// Deprecated: use github.com/alextanhongpin/dbtx/postgres/durable/txlock. This module is no longer developed; see
+// https://github.com/alextanhongpin/dbtx/blob/master/postgres/durable/docs/migrating.md
 module github.com/alextanhongpin/dbtx/postgres/lock
 
 go 1.27.0
