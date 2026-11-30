@@ -3,6 +3,7 @@ package lease_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -120,23 +121,41 @@ func TestStalePausedOwnerCannotEnterFencedTx(t *testing.T) {
 }
 
 func TestActivityHeartbeatsBeyondTTL(t *testing.T) {
+	// The lease is short enough that a run of 3 TTLs needs heartbeats, and
+	// long enough (heartbeat every 200ms, local deadline 500ms after each
+	// renewal is sent) that a delayed heartbeat under parallel -race load
+	// does not lose it. A 150ms lease left only 75ms of slack and flaked.
 	ctx := t.Context()
-	l, _ := newLocker(t, lease.Config{LeaseDuration: 150 * time.Millisecond})
-	contended := atomic.Bool{}
+	const ttl = 600 * time.Millisecond
+	l, db := newLocker(t, lease.Config{LeaseDuration: ttl})
+	contended := atomic.Int32{}
 	err := l.Activity(ctx, "job", func(ctx context.Context, held lease.Lease) error {
-		deadline := time.Now().Add(600 * time.Millisecond)
+		expiresAt := func() (at time.Time) {
+			_ = db.DB().QueryRowContext(ctx, `SELECT expires_at FROM durable.leases WHERE key = 'job'`).Scan(&at)
+			return at
+		}
+		granted := expiresAt()
+		deadline := time.Now().Add(3 * ttl)
 		for time.Now().Before(deadline) {
 			if _, err := l.TryAcquire(t.Context(), "job"); errors.Is(err, lease.ErrContended) {
-				contended.Store(true)
+				contended.Add(1)
 			} else {
-				return errors.New("successor acquired a heartbeating lease")
+				return fmt.Errorf("successor acquired a heartbeating lease: %v", err)
 			}
-			time.Sleep(50 * time.Millisecond)
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("activity cancelled while heartbeating: %w", context.Cause(ctx))
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
-		return ctx.Err()
+		// The database, not only the local deadline, kept the lease alive
+		// past its original TTL.
+		if renewed := expiresAt(); !renewed.After(granted.Add(ttl)) {
+			return fmt.Errorf("lease not renewed in the database: granted until %v, now until %v", granted, renewed)
+		}
+		return nil
 	})
-	if err != nil || !contended.Load() {
-		t.Fatalf("activity: %v", err)
+	if err != nil || contended.Load() < 3 {
+		t.Fatalf("activity: %v (contended %d times)", err, contended.Load())
 	}
 }
 

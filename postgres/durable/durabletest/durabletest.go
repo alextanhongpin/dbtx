@@ -1,6 +1,7 @@
 // Package durabletest provides test helpers for code built on durable: an
-// isolated PostgreSQL database with the schema applied, and a recording
-// publisher for outbox tests.
+// isolated PostgreSQL database with the schema applied, a fault-injecting
+// driver (NewFaultDB) that drops connections at chosen statements, and a
+// recording publisher for outbox tests.
 //
 // Databases come from DURABLE_TEST_DSN (or DATABASE_URL), which must point at
 // a server where the user may CREATE DATABASE. Without it, tests are skipped.
@@ -36,6 +37,21 @@ func DSN() string {
 // it, and drops it when the test ends. It skips the test when no DSN is set.
 func NewDB(tb testing.TB) *sql.DB {
 	tb.Helper()
+	db, err := sql.Open("postgres", NewDSN(tb))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	db.SetMaxOpenConns(20)
+	tb.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// NewDSN creates a fresh database with the durable schema and returns its
+// DSN, for tests that open their own pools (or hand the DSN to a child
+// process). The database is dropped, closing every connection, when the test
+// ends. It skips the test when no DSN is set.
+func NewDSN(tb testing.TB) string {
+	tb.Helper()
 	dsn := DSN()
 	if dsn == "" {
 		tb.Skip("durabletest: set DURABLE_TEST_DSN to run database tests")
@@ -51,21 +67,7 @@ func NewDB(tb testing.TB) *sql.DB {
 	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
 		tb.Fatalf("durabletest: create database: %v", err)
 	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	u.Path = "/" + name
-	db, err := sql.Open("postgres", u.String())
-	if err != nil {
-		tb.Fatal(err)
-	}
-	db.SetMaxOpenConns(20)
-	if _, err := db.ExecContext(ctx, repository.Schema); err != nil {
-		tb.Fatalf("durabletest: apply schema: %v", err)
-	}
 	tb.Cleanup(func() {
-		_ = db.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		admin, err := sql.Open("postgres", dsn)
@@ -75,7 +77,20 @@ func NewDB(tb testing.TB) *sql.DB {
 		defer admin.Close()
 		_, _ = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	})
-	return db
+	u, err := url.Parse(dsn)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	u.Path = "/" + name
+	db, err := sql.Open("postgres", u.String())
+	if err != nil {
+		tb.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, repository.Schema); err != nil {
+		tb.Fatalf("durabletest: apply schema: %v", err)
+	}
+	return u.String()
 }
 
 // Gate blocks callers of Wait until Open is called. Use it inside a Hooks

@@ -86,20 +86,26 @@ Only a check that the resource itself evaluates at write time is safe:
 
 Tests run against a real PostgreSQL (`go test -race ./...` with
 `DURABLE_TEST_DSN`). Pauses are created with `durable.Hooks` and
-`durabletest.Gate`, plus short real TTLs.
+`durabletest.Gate`, plus short real TTLs. Connection faults come from
+`durabletest.NewFaultDB`, a `database/sql` driver wrapping lib/pq whose rules
+(matched by sqlc query name) reset the TCP connection before a statement or
+COMMIT is sent (`KillBefore`) or after the server ran it (`LoseReply`, a lost
+acknowledgement). Process kills re-exec the test binary as a child worker and
+send it `SIGKILL`.
 
 | ID | Status | Test |
 | --- | --- | --- |
 | FM-1 | Covered | `lease.TestStalePausedOwnerCannotEnterFencedTx`, `jobs.TestPausedWorkerCannotComplete` |
 | FM-2 | Covered | `jobs.TestRunStepSurvivesLostLeaseAfterRemoteCall` |
 | FM-3 | Covered | `lease.TestActivityCancelledWhenHeartbeatsStall`, `keys.TestStalledRequestLosesKey`, `lease.TestHeartbeatInterval` |
-| FM-4 | Partial | `jobs.TestShutdownKeepsSuccessfulResult` (handler ignores cancellation and finishes); loss while ignoring cancellation is not yet tested |
-| FM-5 | Not yet | Needs a subprocess or connection-kill harness |
+| FM-4 | Covered | `jobs.TestIgnoringHandlerCannotWriteAfterLoss` (after loss and takeover, a handler that ignores cancellation has its Finalize, RunStep, completion and checkpoint rejected; the worker waits for it), `jobs.TestTxModeIgnoringHandlerRolledBack` (the step transaction is rolled back at StepTimeout; later writes fail), `jobs.TestShutdownKeepsSuccessfulResult` |
+| FM-5 | Covered | `jobs.TestProcessKilledMidStep` (child worker killed with `SIGKILL` inside a tx-mode step: the step rolls back, a survivor resumes from the checkpoint, each step's side effect happens once), `jobs.TestCheckpointAfterLostCommitAck` |
 | FM-6 | Covered | `jobs.TestPoisonJobFailsAndCompensates`, `jobs.TestReapExpiredFinalAttempt` |
-| FM-7 | Partial | Completion treats "already succeeded with my token" as success; no fault-driver test yet |
-| FM-8 – FM-13 | Not yet | Need a fault-injecting driver or proxy, restarts, failover drills, PgBouncer |
+| FM-7 | Covered | `jobs.TestCompleteAfterLostCommitAck` (worker completion, Finalize reporting `TxUnknown` then the idempotent completion, tx-mode step), `jobs.TestCheckpointAfterLostCommitAck`, `jobs.TestSubmitKilledBetweenStatements/lost-commit-ack`, `keys.TestDoLostCommitAck`, `lease.TestFencedTxLostCommitAck`, `lease.TestReleaseLostReplyRetried`, `outbox.TestRelayAdvanceLostCommitAck`, `outbox.TestUnorderedMarkPublishedConnectionDropped` |
+| FM-8 | Covered | `jobs.TestHeartbeatConnectionDropped`, `lease.TestActivityHeartbeatConnectionDropped`, `keys.TestClaimHeartbeatConnectionDropped` (killed or reply lost: cancelled by the local deadline, before the lease expires); `jobs.TestHeartbeatConnectionDroppedOnce`, `lease.TestActivityHeartbeatDroppedOnce` (one drop is survived) |
+| FM-9 – FM-13 | Not yet | Need restarts, failover drills, pool-exhaustion and PgBouncer runs |
 | FM-14 – FM-17 | Covered | `keys.TestConcurrentBegin`, `TestDoRunsOnceAndReplays`, `TestStalledRequestLosesKey`, `TestPurgeAndReuse` |
-| FM-18 | Partial | `jobs.TestSubmit` (rollback leaves neither key nor execution); no connection kill between statements |
+| FM-18 | Covered | `jobs.TestSubmitKilledBetweenStatements` (killed before the execution insert, or after it but before COMMIT, also inside a caller's transaction: neither row exists, the retry creates it), `outbox.TestPublishKilledBetweenStatements` (no sequence gap), `jobs.TestSubmit` |
 | FM-19 | Covered | `outbox.TestSequenceFollowsCommitOrder` |
 | FM-20, FM-21 | Covered | `outbox.TestPausedRelayCannotAdvance`, `inbox.TestOrderedOutboxIntoSequencedInbox` |
 | FM-22 | Covered | `outbox.TestHeadPolicies`, `outbox.TestShutdownDoesNotParkHead` |
@@ -110,6 +116,10 @@ Tests run against a real PostgreSQL (`go test -race ./...` with
 | FM-31 | Covered | `jobs.TestDrainHandsBack`, `jobs.TestShutdownKeepsSuccessfulResult` |
 | FM-32, FM-33 | Not yet | Load and bloat benchmarks |
 | FM-34 | Partial | `jobs.TestAdmin` checks `OldestPayloadVersions`; decoding old versions is the handler's job |
+
+The fault driver itself is tested by `durabletest.TestFaultDriver`.
+`lease.TestActivityHeartbeatsBeyondTTL` uses a 600ms lease over three TTLs
+and checks the renewal in the database (it flaked with 150ms).
 
 Regression tests from the implementation review: `lease.TestHeartbeatInterval`,
 `keys.TestDoPanicReleasesKey`, `jobs.TestCancelDuringRetryableFailure`,
