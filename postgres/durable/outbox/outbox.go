@@ -8,6 +8,12 @@
 // once), or to an in-process TxHandler that runs inside the transaction that
 // records the event as published, so the handler's own writes commit
 // atomically with the acknowledgement.
+//
+// Unordered events that run out of attempts become dead letters (DeadLetters,
+// Requeue, PurgeDead). A failing ordered head is handled by the topic's
+// HeadPolicy instead and is never dead-lettered, so purging cannot open a hole
+// in a stream's sequence. Retention is the caller's job: call PurgePublished
+// and PurgeDead periodically, each bounded by a per-call limit.
 package outbox
 
 import (

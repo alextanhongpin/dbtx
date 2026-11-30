@@ -49,6 +49,8 @@ type Querier interface {
 	// Replaces a fresh value equal (as jsonb) to old, with a new version.
 	CompareAndSwapCacheEntry(ctx context.Context, arg CompareAndSwapCacheEntryParams) (int64, error)
 	// topic '' counts every topic.
+	// Unpublished and dead rows are counted separately so each scan stays on its
+	// partial indexes and dead events never inflate the pending/running scan.
 	CountEvents(ctx context.Context, topic string) (CountEventsRow, error)
 	CurrentLockTimeout(ctx context.Context) (string, error)
 	DeadEvents(ctx context.Context, lim int32) ([]DeadEventsRow, error)
@@ -121,6 +123,9 @@ type Querier interface {
 	// Same key rule as PurgeExecutions: a remembered key never loses its result.
 	PurgeArchivedExecutions(ctx context.Context, arg PurgeArchivedExecutionsParams) (int64, error)
 	PurgeCache(ctx context.Context, lim int32) (int64, error)
+	// Only unordered events reach status dead; ordered heads stay pending in a
+	// blocked or stopped stream. topic '' purges every topic.
+	PurgeDeadEvents(ctx context.Context, arg PurgeDeadEventsParams) (int64, error)
 	PurgeExecutions(ctx context.Context, arg PurgeExecutionsParams) (int64, error)
 	PurgeInboxMessages(ctx context.Context, arg PurgeInboxMessagesParams) (int64, error)
 	PurgeKeys(ctx context.Context, lim int32) (int64, error)

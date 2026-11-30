@@ -244,8 +244,9 @@ go relay.Run(ctx)
 
 A failing event is retried with `TopicConfig.Backoff` (default 1s doubling to
 1h) until `MaxAttempts`, then dead-lettered (`DeadLetters`, `Requeue`,
-`Count`). On ordered topics the head-of-line policy decides what a failing
-head does.
+`PurgeDead`, `Count`). On ordered topics the head-of-line policy decides what
+a failing head does; such a head is never dead-lettered or purged, since
+deleting it would break the stream's gapless sequence (use `Skip`).
 
 ### inbox
 
@@ -371,8 +372,9 @@ work nobody processes.
   expired lease is left alone this long before the reaper fails it, so a slow
   owner nobody reclaimed can still record success.
 - `outbox.Outbox`: `Stream`, `Resume`, `Skip` (gap marker), `Replay`,
-  `PurgePublished`, `DeadLetters`, `Requeue`, `Count` (pending, running and
-  dead events per topic).
+  `PurgePublished`, `DeadLetters`, `Requeue`, `PurgeDead` (unordered dead
+  events by topic and age, bounded per call like `PurgePublished`), `Count`
+  (pending, running and dead events per topic).
 - `outbox.Relay` publishes to a broker through a `Publisher`, or consumes
   in-process through a `Handler` whose writes commit in the same transaction
   as the acknowledgement. A panicking publisher or handler counts as a failed

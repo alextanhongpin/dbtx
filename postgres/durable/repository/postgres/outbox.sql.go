@@ -184,12 +184,15 @@ func (q *Queries) ClaimUnorderedEvents(ctx context.Context, arg ClaimUnorderedEv
 }
 
 const countEvents = `-- name: CountEvents :one
-SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
-       count(*) FILTER (WHERE status = 'running')::bigint AS running,
-       count(*) FILTER (WHERE status = 'dead')::bigint AS dead
-FROM durable.outbox_events
-WHERE status IN ('pending', 'running', 'dead')
-  AND ($1::text = '' OR topic = $1::text)
+SELECT u.pending, u.running,
+       (SELECT count(*) FROM durable.outbox_events d
+        WHERE d.status = 'dead'
+          AND ($1::text = '' OR d.topic = $1::text))::bigint AS dead
+FROM (SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+             count(*) FILTER (WHERE status = 'running')::bigint AS running
+      FROM durable.outbox_events
+      WHERE status IN ('pending', 'running')
+        AND ($1::text = '' OR topic = $1::text)) u
 `
 
 type CountEventsRow struct {
@@ -199,6 +202,8 @@ type CountEventsRow struct {
 }
 
 // topic ” counts every topic.
+// Unpublished and dead rows are counted separately so each scan stays on its
+// partial indexes and dead events never inflate the pending/running scan.
 func (q *Queries) CountEvents(ctx context.Context, topic string) (CountEventsRow, error) {
 	row := q.db.QueryRowContext(ctx, countEvents, topic)
 	var i CountEventsRow
@@ -582,6 +587,31 @@ func (q *Queries) OldestRetainedSeq(ctx context.Context, arg OldestRetainedSeqPa
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
+}
+
+const purgeDeadEvents = `-- name: PurgeDeadEvents :execrows
+DELETE FROM durable.outbox_events WHERE id IN (
+    SELECT e.id FROM durable.outbox_events e
+    WHERE e.status = 'dead' AND e.aggregate_key IS NULL
+      AND e.updated_at < $1::timestamptz
+      AND ($2::text = '' OR e.topic = $2::text)
+    LIMIT $3::integer)
+`
+
+type PurgeDeadEventsParams struct {
+	Cutoff time.Time
+	Topic  string
+	Lim    int32
+}
+
+// Only unordered events reach status dead; ordered heads stay pending in a
+// blocked or stopped stream. topic ” purges every topic.
+func (q *Queries) PurgeDeadEvents(ctx context.Context, arg PurgeDeadEventsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, purgeDeadEvents, arg.Cutoff, arg.Topic, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const purgePublishedEvents = `-- name: PurgePublishedEvents :execrows

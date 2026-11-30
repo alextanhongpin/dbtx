@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -409,5 +410,114 @@ func TestReplayFencesOutHolder(t *testing.T) {
 	si, _ := o.Stream(ctx, "orders", "o1")
 	if got := fmt.Sprint(seqs(rec.Messages(), "o1")); got != "[1 2 3 1 2 3]" || si.LastPublishedSeq != 3 || si.Pending != 0 {
 		t.Fatalf("broker saw %s, %+v", got, si)
+	}
+}
+
+// PurgeDead removes dead unordered events by topic and age; an ordered head
+// that failed stays pending in its stopped stream and survives the purge.
+func TestPurgeDead(t *testing.T) {
+	ctx := t.Context()
+	o, db := setup(t, map[string]outbox.TopicConfig{
+		"plays":  {MaxAttempts: 1},
+		"likes":  {MaxAttempts: 1},
+		"orders": {Ordered: true, MaxAttempts: 1, OnHeadFailure: outbox.HeadStop},
+	})
+	publish(t, o, db, "plays", "", 3)
+	publish(t, o, db, "likes", "", 2)
+	publish(t, o, db, "orders", "o1", 2)
+	fail := true
+	rec := &durabletest.Recorder{Fail: func(outbox.Message) error {
+		if fail {
+			return errors.New("rejected")
+		}
+		return nil
+	}}
+	drain(t, relay(t, o, outbox.RelayConfig{Publisher: rec}))
+	if c, err := o.Count(ctx, ""); err != nil || c.Dead != 5 || c.Pending != 2 {
+		t.Fatalf("count %+v %v", c, err)
+	}
+	if c, err := o.Count(ctx, "plays"); err != nil || c.Dead != 3 || c.Pending != 0 {
+		t.Fatalf("count plays %+v %v", c, err)
+	}
+
+	// Nothing died before the cutoff.
+	if n, err := o.PurgeDead(ctx, "", time.Now().Add(-time.Hour), 0); err != nil || n != 0 {
+		t.Fatalf("purged %d %v", n, err)
+	}
+	future := time.Now().Add(time.Hour)
+	// The limit bounds one call.
+	if n, err := o.PurgeDead(ctx, "plays", future, 2); err != nil || n != 2 {
+		t.Fatalf("purged %d %v", n, err)
+	}
+	if n, err := o.PurgeDead(ctx, "plays", future, 2); err != nil || n != 1 {
+		t.Fatalf("purged %d %v", n, err)
+	}
+	if c, _ := o.Count(ctx, "likes"); c.Dead != 2 {
+		t.Fatalf("other topic purged: %+v", c)
+	}
+	if n, err := o.PurgeDead(ctx, "", future, 0); err != nil || n != 2 {
+		t.Fatalf("purged %d %v", n, err)
+	}
+	if dead, err := o.DeadLetters(ctx, 10); err != nil || len(dead) != 0 {
+		t.Fatalf("dead=%+v %v", dead, err)
+	}
+
+	// The stopped ordered stream keeps its head and resumes gaplessly.
+	si, err := o.Stream(ctx, "orders", "o1")
+	if err != nil || si.Status != "stopped" || si.Pending != 2 {
+		t.Fatalf("%+v %v", si, err)
+	}
+	fail = false
+	if err := o.Resume(ctx, "orders", "o1"); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, relay(t, o, outbox.RelayConfig{Publisher: rec}))
+	if s := seqs(rec.Messages(), "o1"); fmt.Sprint(s) != "[1 2]" {
+		t.Fatalf("%v", s)
+	}
+}
+
+// The per-topic claim reads a small topic through the (topic, run_at, id)
+// index, not past another topic's backlog.
+func TestUnorderedClaimUsesTopicIndex(t *testing.T) {
+	ctx := t.Context()
+	_, db := setup(t, map[string]outbox.TopicConfig{"big": {}, "small": {}})
+	sqlDB := db.DB()
+	for _, q := range []string{
+		`INSERT INTO durable.outbox_events (id, topic, type, payload, run_at)
+		 SELECT gen_random_uuid(), 'big', 'e', '{}', now() - interval '1 hour' + g * interval '1 ms'
+		 FROM generate_series(1, 50000) g`,
+		`INSERT INTO durable.outbox_events (id, topic, type, payload, run_at)
+		 SELECT gen_random_uuid(), 'small', 'e', '{}', now() FROM generate_series(1, 10) g`,
+		`ANALYZE durable.outbox_events`,
+	} {
+		if _, err := sqlDB.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := sqlDB.QueryContext(ctx, `EXPLAIN
+		SELECT x.id FROM jsonb_each_text('{"small": "100"}'::jsonb) AS t(topic, lim)
+		CROSS JOIN LATERAL (
+			SELECT c.id FROM durable.outbox_events c
+			WHERE c.aggregate_key IS NULL AND c.topic = t.topic
+			  AND ((c.status = 'pending' AND c.run_at <= now())
+			    OR (c.status = 'running' AND c.lease_expires_at <= now() AND c.attempts < c.max_attempts))
+			ORDER BY c.run_at, c.id
+			LIMIT t.lim::integer
+			FOR UPDATE SKIP LOCKED) x`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan += line + "\n"
+	}
+	if !strings.Contains(plan, "outbox_events_unordered_idx") || strings.Contains(plan, "Seq Scan on outbox_events") {
+		t.Fatalf("claim does not use the topic index:\n%s", plan)
 	}
 }

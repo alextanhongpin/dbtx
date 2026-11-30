@@ -141,6 +141,16 @@ DELETE FROM durable.outbox_events WHERE id IN (
     WHERE e.status = 'published' AND e.published_at < sqlc.arg(cutoff)::timestamptz
     LIMIT sqlc.arg(lim)::integer);
 
+-- name: PurgeDeadEvents :execrows
+-- Only unordered events reach status dead; ordered heads stay pending in a
+-- blocked or stopped stream. topic '' purges every topic.
+DELETE FROM durable.outbox_events WHERE id IN (
+    SELECT e.id FROM durable.outbox_events e
+    WHERE e.status = 'dead' AND e.aggregate_key IS NULL
+      AND e.updated_at < sqlc.arg(cutoff)::timestamptz
+      AND (sqlc.arg(topic)::text = '' OR e.topic = sqlc.arg(topic)::text)
+    LIMIT sqlc.arg(lim)::integer);
+
 -- name: DeadEvents :many
 SELECT id, topic, type, attempts, coalesce(last_error, '')::text AS last_error
 FROM durable.outbox_events WHERE status = 'dead' ORDER BY created_at LIMIT sqlc.arg(lim)::integer;
@@ -151,9 +161,14 @@ WHERE id = sqlc.arg(id) AND status = 'dead';
 
 -- name: CountEvents :one
 -- topic '' counts every topic.
-SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
-       count(*) FILTER (WHERE status = 'running')::bigint AS running,
-       count(*) FILTER (WHERE status = 'dead')::bigint AS dead
-FROM durable.outbox_events
-WHERE status IN ('pending', 'running', 'dead')
-  AND (sqlc.arg(topic)::text = '' OR topic = sqlc.arg(topic)::text);
+-- Unpublished and dead rows are counted separately so each scan stays on its
+-- partial indexes and dead events never inflate the pending/running scan.
+SELECT u.pending, u.running,
+       (SELECT count(*) FROM durable.outbox_events d
+        WHERE d.status = 'dead'
+          AND (sqlc.arg(topic)::text = '' OR d.topic = sqlc.arg(topic)::text))::bigint AS dead
+FROM (SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+             count(*) FILTER (WHERE status = 'running')::bigint AS running
+      FROM durable.outbox_events
+      WHERE status IN ('pending', 'running')
+        AND (sqlc.arg(topic)::text = '' OR topic = sqlc.arg(topic)::text)) u;

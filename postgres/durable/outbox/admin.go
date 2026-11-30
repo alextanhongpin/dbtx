@@ -112,6 +112,25 @@ func (o *Outbox) PurgePublished(ctx context.Context, cutoff time.Time, limit int
 	return postgres.New(o.cfg.DB.DB()).PurgePublishedEvents(ctx, postgres.PurgePublishedEventsParams{Cutoff: cutoff, Lim: int32(limit)})
 }
 
+// PurgeDead deletes up to limit dead events of topic (every topic when topic
+// is "") that died before cutoff, and returns how many it deleted. Like
+// PurgePublished it is bounded per call (limit <= 0 means 1000) so callers
+// loop until it returns less than limit; a dead event can be requeued until
+// it is purged.
+//
+// Only unordered events become dead. A failing ordered head stays pending in
+// a blocked or stopped stream and is never purged here: deleting it would
+// leave a hole in the stream's gapless sequence, so the relay would wait on
+// it forever. Use Skip to replace such a head with a gap marker instead.
+func (o *Outbox) PurgeDead(ctx context.Context, topic string, cutoff time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	return postgres.New(o.cfg.DB.DB()).PurgeDeadEvents(ctx, postgres.PurgeDeadEventsParams{
+		Cutoff: cutoff, Topic: topic, Lim: int32(limit),
+	})
+}
+
 // DeadEvent is an unordered event that ran out of attempts.
 type DeadEvent struct {
 	ID        uuid.UUID
@@ -161,7 +180,8 @@ type Counts struct {
 }
 
 // Count returns event totals for topic, or for every topic when topic is "".
-// It scans the unpublished events, so call it for monitoring, not per event.
+// It scans the pending, running and dead events of topic through their
+// partial indexes, so call it for monitoring, not per event.
 func (o *Outbox) Count(ctx context.Context, topic string) (Counts, error) {
 	c, err := postgres.New(o.cfg.DB.DBTx(ctx)).CountEvents(ctx, topic)
 	return Counts{Pending: c.Pending, Running: c.Running, Dead: c.Dead}, err

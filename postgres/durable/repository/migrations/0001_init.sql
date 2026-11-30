@@ -511,14 +511,20 @@ CREATE TABLE IF NOT EXISTS durable.outbox_events (
     UNIQUE (topic, aggregate_key, seq),
     CHECK ((aggregate_key IS NULL) = (seq IS NULL))
 );
+-- Serves the per-topic unordered claim (topic = $1 ORDER BY run_at, id), so a
+-- large backlog in one topic does not slow claims in another.
 CREATE INDEX IF NOT EXISTS outbox_events_unordered_idx
-    ON durable.outbox_events (run_at)
+    ON durable.outbox_events (topic, run_at, id)
     WHERE aggregate_key IS NULL AND status IN ('pending', 'running');
 CREATE INDEX IF NOT EXISTS outbox_events_ordered_idx
     ON durable.outbox_events (topic, aggregate_key, seq)
     WHERE aggregate_key IS NOT NULL AND status = 'pending';
 CREATE INDEX IF NOT EXISTS outbox_events_published_idx
     ON durable.outbox_events (published_at) WHERE published_at IS NOT NULL;
+-- Dead events (unordered only) for DeadLetters, PurgeDead and Count. A dead
+-- event is never updated until requeued, so updated_at is when it died.
+CREATE INDEX IF NOT EXISTS outbox_events_dead_idx
+    ON durable.outbox_events (topic, updated_at) WHERE status = 'dead';
 
 CREATE TABLE IF NOT EXISTS durable.outbox_heads (
     topic         text   NOT NULL,
