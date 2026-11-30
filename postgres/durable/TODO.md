@@ -134,5 +134,6 @@ Missing features:
 - [x] `inbox`: retrying queue semantics for dedup mode (documented: broker retries for `Receive`; `Enqueue` + jobs covers attempts, backoff and dead letters; `Inbox.Job` finds a message's job)
 - [x] `outbox`: optional handler-in-transaction consumption, `Count`
 - [x] `outbox`: `(topic, run_at, id)` index for the per-topic claim; purge for dead events (`PurgeDead` covers unordered events; ordered heads never become dead, use `Skip`)
-- [ ] `outbox`: check the relay's real claim latency with default JIT settings (planner over-estimates rows per topic; JIT added ~17ms in an EXPLAIN on 200k rows); `DeadLetters` has no topic filter
+- [x] `outbox`: claim latency with default JIT settings. The planner's cost estimate crossed `jit_above_cost` with a backlog, so every claim spent ~10ms on JIT (median 11–14ms vs 1.5–3ms with JIT off, 200k-row backlog, PG16). The claim now runs in `durable.claim_unordered_events`, declared `SET jit = off`. Found alongside: the jobs claim seq-scanned and sorted every claimable execution of a kind (~35ms per poll at 100k); `executions_claim_idx` on `(queue, kind, run_at, id)` brings it to ~1ms
+- [ ] `outbox`: `DeadLetters` has no topic filter
 - [x] `lease`: validate `TransactionTimeout` against PostgreSQL's maximum

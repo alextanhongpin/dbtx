@@ -40,8 +40,9 @@ type Querier interface {
 	// (attempts counts consecutive failures of the head event).
 	ClaimStreams(ctx context.Context, arg ClaimStreamsParams) ([]ClaimStreamsRow, error)
 	// limits maps each topic to its batch size, so every topic gets its own
-	// limit in one statement. Columns other than token and attempts are
-	// immutable, so reading them next to the grant in one statement is safe.
+	// limit in one statement. The claim lives in durable.claim_unordered_events
+	// so it is planned with jit = off (see schema.sql). Columns other than token
+	// and attempts are immutable, so reading them next to the grant is safe.
 	ClaimUnorderedEvents(ctx context.Context, arg ClaimUnorderedEventsParams) ([]ClaimUnorderedEventsRow, error)
 	ClockTimestamp(ctx context.Context) (time.Time, error)
 	// Tombstones a fresh value equal (as jsonb) to old, with a new version (D17).

@@ -419,8 +419,13 @@ CREATE TABLE IF NOT EXISTS durable.executions (
     updated_at       timestamptz NOT NULL DEFAULT now(),
     finished_at      timestamptz
 );
-CREATE INDEX IF NOT EXISTS executions_pending_idx
-    ON durable.executions (queue, run_at) WHERE status = 'pending';
+-- Serves ClaimExecutions (queue = $1 AND kind = $2 ORDER BY run_at, id), so a
+-- claim reads only the rows it returns instead of scanning and sorting every
+-- claimable execution of the kind.
+DROP INDEX IF EXISTS durable.executions_pending_idx;
+CREATE INDEX IF NOT EXISTS executions_claim_idx
+    ON durable.executions (queue, kind, run_at, id)
+    WHERE status IN ('pending', 'running') AND NOT cancel_requested;
 CREATE INDEX IF NOT EXISTS executions_running_idx
     ON durable.executions (queue, lease_expires_at) WHERE status = 'running';
 CREATE INDEX IF NOT EXISTS executions_finished_idx
@@ -525,6 +530,36 @@ CREATE INDEX IF NOT EXISTS outbox_events_published_idx
 -- event is never updated until requeued, so updated_at is when it died.
 CREATE INDEX IF NOT EXISTS outbox_events_dead_idx
     ON durable.outbox_events (topic, updated_at) WHERE status = 'dead';
+
+-- Claims up to each topic's limit of unordered events (p_limits maps topic to
+-- batch size) and grants them to p_owner. It is a function only for SET
+-- jit = off: the planner cannot see how many topics p_limits holds or each
+-- LIMIT, so with a backlog its cost estimate crosses jit_above_cost and every
+-- claim spent ~10ms compiling a plan that runs in ~1ms.
+CREATE OR REPLACE FUNCTION durable.claim_unordered_events(
+    p_limits jsonb, p_owner text, p_ttl_us bigint
+) RETURNS TABLE (
+    id uuid, token bigint, attempts integer, topic text, type text,
+    partition_key text, headers jsonb, payload jsonb, max_attempts integer,
+    run_at timestamptz
+)
+LANGUAGE sql SET jit = off AS $$
+    SELECT g.id, g.token, g.attempts, e.topic, e.type,
+           coalesce(e.partition_key, ''), e.headers, e.payload, e.max_attempts, e.run_at
+    FROM durable.lease_grant('durable.outbox_events', ARRAY(
+            SELECT x.id FROM jsonb_each_text(p_limits) AS t(topic, lim)
+            CROSS JOIN LATERAL (
+                SELECT c.id FROM durable.outbox_events c
+                WHERE c.aggregate_key IS NULL AND c.topic = t.topic
+                  AND ((c.status = 'pending' AND c.run_at <= now())
+                    OR (c.status = 'running' AND c.lease_expires_at <= now() AND c.attempts < c.max_attempts))
+                ORDER BY c.run_at, c.id
+                LIMIT t.lim::integer
+                FOR UPDATE SKIP LOCKED) x),
+        p_owner, p_ttl_us, 'pending', 'running', true) g
+    JOIN durable.outbox_events e ON e.id = g.id
+    ORDER BY e.run_at, e.id
+$$;
 
 CREATE TABLE IF NOT EXISTS durable.outbox_heads (
     topic         text   NOT NULL,

@@ -109,22 +109,12 @@ func (q *Queries) ClaimStreams(ctx context.Context, arg ClaimStreamsParams) ([]C
 }
 
 const claimUnorderedEvents = `-- name: ClaimUnorderedEvents :many
-SELECT g.id::uuid AS id, g.token::bigint AS token, g.attempts::integer AS attempts,
-       e.topic, e.type, coalesce(e.partition_key, '')::text AS partition_key,
-       e.headers, e.payload, e.max_attempts, e.run_at
-FROM durable.lease_grant('durable.outbox_events', ARRAY(
-        SELECT x.id FROM jsonb_each_text($1::jsonb) AS t(topic, lim)
-        CROSS JOIN LATERAL (
-            SELECT c.id FROM durable.outbox_events c
-            WHERE c.aggregate_key IS NULL AND c.topic = t.topic
-              AND ((c.status = 'pending' AND c.run_at <= now())
-                OR (c.status = 'running' AND c.lease_expires_at <= now() AND c.attempts < c.max_attempts))
-            ORDER BY c.run_at, c.id
-            LIMIT t.lim::integer
-            FOR UPDATE SKIP LOCKED) x),
-    $2::text, $3::bigint, 'pending', 'running', true) g
-JOIN durable.outbox_events e ON e.id = g.id
-ORDER BY e.run_at, e.id
+SELECT c.id::uuid AS id, c.token::bigint AS token, c.attempts::integer AS attempts,
+       c.topic::text AS topic, c.type::text AS type, c.partition_key::text AS partition_key,
+       c.headers::jsonb AS headers, c.payload::jsonb AS payload,
+       c.max_attempts::integer AS max_attempts, c.run_at::timestamptz AS run_at
+FROM durable.claim_unordered_events($1::jsonb, $2::text,
+                                    $3::bigint) c
 `
 
 type ClaimUnorderedEventsParams struct {
@@ -147,8 +137,9 @@ type ClaimUnorderedEventsRow struct {
 }
 
 // limits maps each topic to its batch size, so every topic gets its own
-// limit in one statement. Columns other than token and attempts are
-// immutable, so reading them next to the grant in one statement is safe.
+// limit in one statement. The claim lives in durable.claim_unordered_events
+// so it is planned with jit = off (see schema.sql). Columns other than token
+// and attempts are immutable, so reading them next to the grant is safe.
 func (q *Queries) ClaimUnorderedEvents(ctx context.Context, arg ClaimUnorderedEventsParams) ([]ClaimUnorderedEventsRow, error) {
 	rows, err := q.db.QueryContext(ctx, claimUnorderedEvents, arg.Limits, arg.OwnerID, arg.TtlUs)
 	if err != nil {
