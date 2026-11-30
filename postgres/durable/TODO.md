@@ -133,5 +133,6 @@ Missing features:
 - [x] `jobs`: archive table, key TTL separate from retention, input size and key length limits
 - [x] `inbox`: retrying queue semantics for dedup mode (documented: broker retries for `Receive`; `Enqueue` + jobs covers attempts, backoff and dead letters; `Inbox.Job` finds a message's job)
 - [x] `outbox`: optional handler-in-transaction consumption, `Count`
-- [ ] `outbox`: `(topic, run_at, id)` index for the per-topic claim; purge for dead events
+- [x] `outbox`: `(topic, run_at, id)` index for the per-topic claim; purge for dead events (`PurgeDead` covers unordered events; ordered heads never become dead, use `Skip`)
+- [ ] `outbox`: check the relay's real claim latency with default JIT settings (planner over-estimates rows per topic; JIT added ~17ms in an EXPLAIN on 200k rows); `DeadLetters` has no topic filter
 - [x] `lease`: validate `TransactionTimeout` against PostgreSQL's maximum
