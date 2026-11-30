@@ -213,7 +213,7 @@ func TestLeaseExpiredOnFinalAttemptIsDead(t *testing.T) {
 	}
 	rec := &durabletest.Recorder{}
 	drain(t, relay(t, o, outbox.RelayConfig{Publisher: rec}))
-	dead, err := o.DeadLetters(ctx, 10)
+	dead, err := o.DeadLetters(ctx, "", 10)
 	if err != nil || len(dead) != 1 || len(rec.Messages()) != 0 {
 		t.Fatalf("dead=%+v published=%d %v", dead, len(rec.Messages()), err)
 	}
@@ -334,7 +334,7 @@ func TestHandlerUnorderedDeadLetter(t *testing.T) {
 	if len(sideEffects(t, db)) != 0 {
 		t.Fatal("failed handler writes committed")
 	}
-	dead, err := o.DeadLetters(ctx, 10)
+	dead, err := o.DeadLetters(ctx, "", 10)
 	if err != nil || len(dead) != 1 || dead[0].LastError != "always" {
 		t.Fatalf("%+v %v", dead, err)
 	}

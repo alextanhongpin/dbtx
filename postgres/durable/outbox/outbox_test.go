@@ -160,7 +160,7 @@ func TestUnorderedRelayRetriesAndDeadLetters(t *testing.T) {
 	if got := len(rec.Messages()); got != 4 {
 		t.Fatalf("published %d, want 4", got)
 	}
-	dead, err := o.DeadLetters(ctx, 10)
+	dead, err := o.DeadLetters(ctx, "", 10)
 	if err != nil || len(dead) != 1 || dead[0].ID.String() != poison || dead[0].Attempts != 2 {
 		t.Fatalf("dead=%+v %v", dead, err)
 	}
@@ -458,7 +458,7 @@ func TestPurgeDead(t *testing.T) {
 	if n, err := o.PurgeDead(ctx, "", future, 0); err != nil || n != 2 {
 		t.Fatalf("purged %d %v", n, err)
 	}
-	if dead, err := o.DeadLetters(ctx, 10); err != nil || len(dead) != 0 {
+	if dead, err := o.DeadLetters(ctx, "", 10); err != nil || len(dead) != 0 {
 		t.Fatalf("dead=%+v %v", dead, err)
 	}
 

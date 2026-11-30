@@ -138,20 +138,22 @@ type DeadEvent struct {
 	Type      string
 	Attempts  int
 	LastError string
+	DiedAt    time.Time // when it ran out of attempts; PurgeDead's cutoff compares this
 }
 
-// DeadLetters lists dead unordered events, oldest first.
-func (o *Outbox) DeadLetters(ctx context.Context, limit int) ([]DeadEvent, error) {
+// DeadLetters lists up to limit dead unordered events of topic, or of every
+// topic when topic is "", in the order they died (limit <= 0 means 100).
+func (o *Outbox) DeadLetters(ctx context.Context, topic string, limit int) ([]DeadEvent, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := postgres.New(o.cfg.DB.DBTx(ctx)).DeadEvents(ctx, int32(limit))
+	rows, err := postgres.New(o.cfg.DB.DBTx(ctx)).DeadEvents(ctx, postgres.DeadEventsParams{Topic: topic, Lim: int32(limit)})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]DeadEvent, len(rows))
 	for i, r := range rows {
-		out[i] = DeadEvent{ID: r.ID, Topic: r.Topic, Type: r.Type, Attempts: int(r.Attempts), LastError: r.LastError}
+		out[i] = DeadEvent{ID: r.ID, Topic: r.Topic, Type: r.Type, Attempts: int(r.Attempts), LastError: r.LastError, DiedAt: r.DiedAt}
 	}
 	return out, nil
 }

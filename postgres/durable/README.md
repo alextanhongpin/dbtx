@@ -372,7 +372,7 @@ work nobody processes.
   expired lease is left alone this long before the reaper fails it, so a slow
   owner nobody reclaimed can still record success.
 - `outbox.Outbox`: `Stream`, `Resume`, `Skip` (gap marker), `Replay`,
-  `PurgePublished`, `DeadLetters`, `Requeue`, `PurgeDead` (unordered dead
+  `PurgePublished`, `DeadLetters` (per topic or all, in the order events died, with `DiedAt`), `Requeue`, `PurgeDead` (unordered dead
   events by topic and age, bounded per call like `PurgePublished`), `Count`
   (pending, running and dead events per topic).
 - `outbox.Relay` publishes to a broker through a `Publisher`, or consumes

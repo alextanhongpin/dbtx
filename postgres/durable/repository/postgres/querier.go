@@ -54,7 +54,9 @@ type Querier interface {
 	// partial indexes and dead events never inflate the pending/running scan.
 	CountEvents(ctx context.Context, topic string) (CountEventsRow, error)
 	CurrentLockTimeout(ctx context.Context) (string, error)
-	DeadEvents(ctx context.Context, lim int32) ([]DeadEventsRow, error)
+	// topic '' lists every topic. Ordered by when the event died (updated_at,
+	// which PurgeDead's cutoff also uses), served by outbox_events_dead_idx.
+	DeadEvents(ctx context.Context, arg DeadEventsParams) ([]DeadEventsRow, error)
 	DeleteBuffered(ctx context.Context, arg DeleteBufferedParams) error
 	DeleteSchedule(ctx context.Context, name string) error
 	EnsureInboxStream(ctx context.Context, arg EnsureInboxStreamParams) error
