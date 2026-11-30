@@ -94,6 +94,8 @@ func TestJSONContainment(t *testing.T) {
 		{"nested equal", `{"a":{"b":[1,2]},"c":1}`, `{"a":{"b":[1,2]}}`, true},
 		// Unlike jsonb @>, only top-level keys are matched partially.
 		{"nested subset", `{"a":{"b":1,"c":2}}`, `{"a":{"b":1}}`, false},
+		{"blob", []byte(`{"a":1,"b":2}`), []byte(`{"a":1}`), true},
+		{"blob and text", []byte(`{"a":1}`), `{"a":2}`, false},
 		{"null superset", nil, `{"a":1}`, false},
 		{"null subset", `{"a":1}`, nil, false},
 	} {
@@ -108,10 +110,13 @@ func TestJSONContainment(t *testing.T) {
 		})
 	}
 
-	for _, args := range [][2]string{{`{`, `{}`}, {`{}`, `{`}, {`[]`, `{}`}} {
+	for _, args := range [][2]any{
+		{`{`, `{}`}, {`{}`, `{`}, {`[]`, `{}`},
+		{1, `{}`}, {`{}`, 1}, {1.5, `{}`}, {[]byte(`{`), `{}`},
+	} {
 		var got bool
 		if err := db.QueryRow("SELECT json_containment(?, ?)", args[0], args[1]).Scan(&got); err == nil {
-			t.Errorf("json_containment(%q, %q): want an error", args[0], args[1])
+			t.Errorf("json_containment(%v, %v): want an error", args[0], args[1])
 		}
 	}
 }

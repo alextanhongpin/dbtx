@@ -55,8 +55,8 @@ queries inside a transaction rather than opening another query on the pool.
 `json_containment` accepts JSON **objects**, checking that every key/value in
 the second object equals the corresponding value in the first. Nested values
 are compared by equality, not recursive PostgreSQL-style containment. NULL
-arguments return false; invalid JSON returns an error. This package does not
-register a vector extension.
+arguments return false; invalid JSON returns an error, as does an argument that
+is not TEXT or BLOB. The sqlite-vec extension is registered automatically.
 
 ## Verify the module
 
@@ -68,5 +68,4 @@ go test ./...
 go vet ./...
 ```
 
-There are currently no test files; these commands check compilation and static
-analysis. The complete example above exercises the database and custom function.
+The tests use a temporary database file; no Docker is required.

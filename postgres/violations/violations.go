@@ -11,6 +11,7 @@
 	23505	unique_violation
 	23514	check_violation
 	23P01	exclusion_violation
+	P0001	raise_exception
 */
 
 package violations
@@ -29,7 +30,7 @@ const (
 	Unique              = "23505"
 	Check               = "23514"
 	Exclusion           = "23P01"
-	TriggerException    = "P0000"
+	TriggerException    = "P0001"
 )
 
 func As(err error) (*pq.Error, bool) {
@@ -77,6 +78,9 @@ func IsExclusion(err error) bool {
 	return IsCode(err, Exclusion)
 }
 
+// IsTriggerException reports whether err was raised by a PL/pgSQL RAISE
+// EXCEPTION without an explicit SQLSTATE. It also matches functions and DO
+// blocks, since the code does not say where the exception was raised.
 func IsTriggerException(err error) bool {
 	return IsCode(err, TriggerException)
 }

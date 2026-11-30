@@ -29,8 +29,8 @@ func init() {
 
 			var superset, subset map[string]any
 			err := cmp.Or(
-				json.Unmarshal([]byte(args[0].(string)), &superset),
-				json.Unmarshal([]byte(args[1].(string)), &subset),
+				unmarshalArg(args[0], &superset),
+				unmarshalArg(args[1], &subset),
 			)
 			if err != nil {
 				return nil, fmt.Errorf("unmarshaling json_containment: %w", err)
@@ -68,6 +68,19 @@ func New(path string) (*sql.DB, error) {
 	}
 
 	return db, nil
+}
+
+// unmarshalArg decodes a JSON argument passed as TEXT or BLOB. Any other type is
+// an error, because a panic here would leave the connection locked.
+func unmarshalArg(arg driver.Value, dst any) error {
+	switch v := arg.(type) {
+	case string:
+		return json.Unmarshal([]byte(v), dst)
+	case []byte:
+		return json.Unmarshal(v, dst)
+	default:
+		return fmt.Errorf("want TEXT or BLOB, got %T", arg)
+	}
 }
 
 func jsonContainment(superset, subset map[string]any) bool {

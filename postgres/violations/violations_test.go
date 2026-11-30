@@ -22,7 +22,7 @@ func TestIs(t *testing.T) {
 		{"unique", "23505", violations.IsUnique},
 		{"check", "23514", violations.IsCheck},
 		{"exclusion", "23P01", violations.IsExclusion},
-		{"trigger exception", violations.TriggerException, violations.IsTriggerException},
+		{"trigger exception", "P0001", violations.IsTriggerException},
 	}
 
 	for _, p := range predicates {
