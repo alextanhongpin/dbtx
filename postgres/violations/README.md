@@ -38,8 +38,8 @@ and `Detail`. `IsCode(err, code)` tests a specific code. Helpers include
 `IsUnique`, `IsForeignKey`, `IsNotNull`, `IsCheck`, `IsExclusion`,
 `IsRestrict`, and `IsIntegrityConstraint`. They compare exact codes;
 `IsIntegrityConstraint` checks `23000`, not every code in SQLSTATE class 23.
-`IsTriggerException` checks the package's `P0000` constant; use `IsCode` for
-other trigger codes.
+`IsTriggerException` checks `P0001`, the default code of PL/pgSQL
+`RAISE EXCEPTION`; use `IsCode` for exceptions raised with another `ERRCODE`.
 
 ## Verify the module
 
@@ -51,5 +51,4 @@ go test ./...
 go vet ./...
 ```
 
-This module currently has no test files; these commands check compilation and
-static analysis. No Docker or migrations are required.
+No Docker or migrations are required.
