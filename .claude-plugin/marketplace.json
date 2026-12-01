@@ -1,0 +1,18 @@
+{
+  "name": "dbtx",
+  "owner": {
+    "name": "alextanhongpin",
+    "url": "https://github.com/alextanhongpin"
+  },
+  "metadata": {
+    "description": "Agent skills for integrating the dbtx Go library."
+  },
+  "plugins": [
+    {
+      "name": "dbtx",
+      "source": "./",
+      "description": "Integrate dbtx transactions and its PostgreSQL modules into Go applications.",
+      "category": "development"
+    }
+  ]
+}
