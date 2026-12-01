@@ -11,7 +11,7 @@ Inspect the consuming project's driver, repository constructors, transaction own
 
 - Core import: `github.com/alextanhongpin/dbtx`. PostgreSQL utilities and testing helpers have separate go.mod files; add only modules needed by the request.
 - Inspect the selected version with `go list -m -json`, `go doc`, or its local source. This checkout declares Go 1.27.0; check compatibility with the consuming toolchain rather than silently upgrading it.
-- The root README contains older APIs. This checkout has no pgxtx, buntx, or sqlxtx directories. Verify any adapter in the selected release before importing it. Core dbtx accepts `*sql.DB`, not native pgx connections or pools; resolve that compatibility choice before replacing a driver stack.
+- This checkout has no pgxtx, buntx, or sqlxtx directories. Verify any adapter in the selected release before importing it. Core dbtx accepts `*sql.DB`, not native pgx connections or pools; resolve that compatibility choice before replacing a driver stack.
 - Follow the project's version policy. Do not infer the latest release from a README or introduce absolute local-path replacements into a reusable integration.
 
 ## Preserve transaction boundaries
@@ -22,7 +22,7 @@ Construct dbtx at application wiring time and inject it into participating repos
 
 Nested `RunInTx` reuses the transaction under the same ID; it does not create savepoints or independently commit. Propagate nested errors unless partial recovery is explicitly implemented with `RunInSubTx`. Swallowing a nested error can commit earlier writes or leave PostgreSQL's transaction aborted.
 
-`RunInSubTx` requires an existing transaction and database savepoint support; outside one it returns `ErrOutOfTx`. It is a concrete DB method absent from `UnitOfWork`; extend the consuming interface only when needed. Returning a savepoint error from the outer callback rolls back the whole transaction; handling it can preserve outer writes.
+`RunInSubTx` requires an existing transaction and database savepoint support; outside one it returns `ErrOutOfTx`. `RunInTx2` and `RunInSubTx2` are typed-result variants (generic methods, so they need the Go 1.27 toolchain). `RunInSubTx`, the `*2` variants and `IsTx` are concrete `*dbtx.DB` methods absent from `UnitOfWork`; extend the consuming interface or depend on `*dbtx.DB` only when needed. Returning a savepoint error from the outer callback rolls back the whole transaction; handling it can preserve outer writes.
 
 Separate pools default to the same context ID (`dbtx.ID`). For multiple databases, set distinct IDs during wiring using `SetID`. Do not change IDs during active use or share transaction contexts across independent pools with colliding IDs.
 

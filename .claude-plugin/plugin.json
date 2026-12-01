@@ -1,0 +1,14 @@
+{
+  "name": "dbtx",
+  "version": "0.1.0",
+  "description": "Skills for integrating github.com/alextanhongpin/dbtx into Go applications: context-propagated database/sql transactions, repository wiring, sqlc, savepoints, tests, and the postgres/durable outbox, inbox, jobs, leases, locks, idempotency keys, schedules and cache.",
+  "author": {
+    "name": "alextanhongpin",
+    "url": "https://github.com/alextanhongpin"
+  },
+  "homepage": "https://github.com/alextanhongpin/dbtx",
+  "repository": "https://github.com/alextanhongpin/dbtx",
+  "license": "MIT",
+  "keywords": ["go", "golang", "database", "sql", "transactions", "postgresql", "outbox", "jobs"],
+  "skills": "./skills/"
+}

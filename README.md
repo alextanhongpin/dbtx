@@ -227,12 +227,32 @@ If a test cannot connect to Docker, check `docker info` and the active Docker
 context. Missing image or dependency downloads require network access. A
 `uuidv7()` error means the database used for that schema must be PostgreSQL 18+.
 
-## Codex Skills
+## Agent skills
 
 This repository includes reusable skills for integrating dbtx into Go applications:
 
 - [dbtx-integrate](skills/dbtx-integrate/SKILL.md): repository wiring, transaction boundaries, sqlc, savepoints, and database tests.
-- [dbtx-postgres-patterns](skills/dbtx-postgres-patterns/SKILL.md): `postgres/durable` (outbox, inbox, idempotency keys, jobs, leases, locks, cache, schedules) and SQL helpers.
+- [dbtx-postgres-patterns](skills/dbtx-postgres-patterns/SKILL.md): `postgres/durable` (outbox, inbox, idempotency keys, jobs, leases, locks, cache, schedules), experiments, and SQL helpers.
+
+### Claude Code
+
+The repository is a Claude Code plugin marketplace. Install the `dbtx` plugin,
+which bundles both skills:
+
+```text
+/plugin marketplace add alextanhongpin/dbtx
+/plugin install dbtx@dbtx
+```
+
+The skills then appear as `dbtx:dbtx-integrate` and `dbtx:dbtx-postgres-patterns`.
+Claude loads them when a task matches, or you can name one:
+
+```text
+Use the dbtx-integrate skill to wire dbtx into this project's database/sql repositories.
+Use the dbtx-postgres-patterns skill to enqueue order events atomically with our business writes.
+```
+
+### Codex and other agents
 
 Copy the complete skill folders into a consuming project's `.agents/skills/` directory for project-scoped use, or into `~/.codex/skills/` for personal use. From this checkout, for example:
 

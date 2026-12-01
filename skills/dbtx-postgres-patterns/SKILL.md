@@ -7,7 +7,7 @@ description: Integrate dbtx PostgreSQL modules into Go applications for transact
 
 Choose only the requested pattern. Inspect existing migrations, transaction boundaries, database driver, worker lifecycle, and dependency versions. These modules use database/sql; verify driver and Go compatibility before adding dependencies. Each postgres/<name> directory is a separate module under github.com/alextanhongpin/dbtx.
 
-Use selected-version source, tests, and feature README together; the root README has older APIs. Paths below are relative to the dbtx checkout. When installed elsewhere, locate the selected module using go list -m -json or go mod download -json rather than assuming the checkout is present.
+Use selected-version source, tests, and feature README together. Paths below are relative to the dbtx checkout. When installed elsewhere, locate the selected module using go list -m -json or go mod download -json rather than assuming the checkout is present.
 
 ## postgres/durable
 
@@ -17,18 +17,20 @@ Apply repository.Schema (or the numbered files in repository.Migrations) through
 
 Every component takes the application's *dbtx.DB in its Config and joins the transaction in the context. Atomic participants must use the same database and matching dbtx context ID, resolving DBTx with the callback context. Test atomicity rather than assuming it.
 
-- Jobs: jobs.NewClient(jobs.Config{DB, Kinds}) and Submit inside the business transaction; jobs.NewWorker plus Register per kind with KindOptions (ModeTx for database-only steps, ModeActivity for remote work with RunStep). Run the worker and a jobs.Janitor in the application lifecycle. Return durable.Permanent(err) to stop retrying and durable.RetryAfter(err, d) to honour a remote delay. Handlers must respect cancellation and tolerate at-least-once execution.
+- Jobs: jobs.NewClient(jobs.Config{DB, Kinds}) and Submit inside the business transaction; jobs.NewWorker plus Register per kind with KindOptions (ModeTx for database-only steps, ModeActivity for remote work with the generic (*jobs.Execution).RunStep). Run the worker and a jobs.Janitor in the application lifecycle. Return durable.Permanent(err) to stop retrying and durable.RetryAfter(err, d) to honour a remote delay. Handlers must respect cancellation and tolerate at-least-once execution.
 - Outbox: outbox.New with registered Topics; Publish requires a transaction by default. Run an outbox.NewRelay with a Publisher outside transactions. Delivery is at least once; for ordered topics pick a head policy (HeadBlock, HeadPark, HeadStop) and consume with inbox ModeSequenced for strict order.
 - Inbox: inbox.New, then Receive(ctx, mode, msg, apply) with ModeDedup, ModeSequenced or ModeVersioned. apply's writes commit with the receipt. Use Enqueue to hand a message to a job. Test duplicate receipt, out-of-order delivery and apply rollback.
-- Request idempotency: keys.New, then Do(ctx, req, fn) or Begin followed by Complete/Fail/Release on the claim. Preserve scope, key and request-body equality (ErrRequestMismatch). For multi-step work with checkpoints, submit a job instead.
+- Request idempotency: keys.New, then Do(ctx, req, fn) or Begin followed by Complete/Fail/Release on the claim. Preserve scope, key and request-body equality (ErrRequestMismatch). DoSteps (or Claim.SaveCheckpoint) resumes multi-step work from checkpoints within a request; for background work, submit a job instead.
 - Leases: lease.New; Activity for long or external work with heartbeats, RunInFencedTx for a short guarded transaction. Resource writes from activities must carry the fencing token.
 - Transaction locks: txlock.New(db).WithLock or WithLocks (sorted, so no deadlock), with Options for waiting or trying. Locks release when the transaction ends.
-- Cache: cache.New, then cache.GetOrCompute for stampede protection, stale-while-revalidate and versioned writes. The cache table is UNLOGGED.
-- Schedules: schedule.New and Run submit one job per tick across any number of schedulers.
+- Cache: cache.New, then the generic (*cache.Cache).GetOrCompute, or cache.Func to memoize a function, for stampede protection, stale-while-revalidate and versioned writes. The cache table is UNLOGGED.
+- Schedules: schedule.New, Register, and Run submit one job per tick across any number of schedulers.
 
 Pass a durable.Observer (for example durable.SlogObserver{}) to surface lease losses, retries, blocked streams and inbox gaps.
 
 ## Utilities
+
+- Experiments: postgres/ab (two-variant A/B tests) and postgres/bandit (multi-armed bandits, PostgreSQL 18+) each ship a repository.Schema to apply via migrations; read their READMEs.
 
 - Typed SQL: inspect postgres/dbt/dbt.go and README. Pass context-selected DBTX to compiled SQL[P,R] queries. Preserve an existing query layer unless replacing it is requested.
 - JSONB: inspect postgres/jsonb/jsonb.go and README. Check whether the selected API accepts a raw pool or a transaction-compatible interface before using it in an atomic operation.
