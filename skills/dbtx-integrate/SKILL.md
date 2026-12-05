@@ -11,6 +11,7 @@ Inspect the consuming project's driver, repository constructors, transaction own
 
 - Core import: `github.com/alextanhongpin/dbtx`. PostgreSQL utilities and testing helpers have separate go.mod files; add only modules needed by the request.
 - Inspect the selected version with `go list -m -json`, `go doc`, or its local source. This checkout declares Go 1.27.0; check compatibility with the consuming toolchain rather than silently upgrading it.
+- The semantics below are those of versions that have `dbtx.NewNamed`. Earlier releases (v0.1.0 and before) key every `New` DB on `dbtx.ID`, take options only through `WithTxOptions`, and have no rollback-only marking; check with `go doc github.com/alextanhongpin/dbtx NewNamed` and follow the selected version.
 - This checkout has no pgxtx, buntx, or sqlxtx directories. Verify any adapter in the selected release before importing it. Core dbtx accepts `*sql.DB`, not native pgx connections or pools; resolve that compatibility choice before replacing a driver stack.
 - Follow the project's version policy. Do not infer the latest release from a README or introduce absolute local-path replacements into a reusable integration.
 
