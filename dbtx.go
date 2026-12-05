@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"sync"
+	"strconv"
+	"sync/atomic"
 	"time"
-	"uuid"
-
-	"github.com/lib/pq"
 )
 
 var (
@@ -38,17 +36,22 @@ var _ UnitOfWork = (*DB)(nil)
 
 // DB represents a unit of work.
 type DB struct {
-	id  string
-	db  *sql.DB
-	fns []func(DBTX) DBTX
+	id   string
+	db   *sql.DB
+	dbtx DBTX // db wrapped by fns, built once.
+	fns  []func(DBTX) DBTX
 }
 
 // New returns a pointer to DB.
+// The fns wrap the *sql.DB returned by DB(), and every *sql.Tx started by
+// RunInTx. They see the queries run by the caller and the SAVEPOINT
+// statements of RunInSubTx, but not BEGIN, COMMIT or ROLLBACK.
 func New(db *sql.DB, fns ...func(DBTX) DBTX) *DB {
 	return &DB{
-		id:  ID,
-		db:  db,
-		fns: fns,
+		id:   ID,
+		db:   db,
+		dbtx: apply(db, fns...),
+		fns:  fns,
 	}
 }
 
@@ -65,7 +68,7 @@ func (d *DB) SetID(id string) {
 // This also allows wrapping the *sql.DB with other implementations, such as
 // recorder.
 func (d *DB) DB() DBTX {
-	return apply(d.db, d.fns...)
+	return d.dbtx
 }
 
 // DBTx returns the DBTX from the context, which can be either *sql.DB or
@@ -92,83 +95,62 @@ func (d *DB) Tx(ctx context.Context) DBTX {
 	return tx
 }
 
-// RunInTx wraps the operation in a transaction. If a context containing tx is
-// passed in, then it will use the context tx. Transaction cannot be nested.
-// The transaction can only be committed by the parent.
-func (d *DB) RunInTx(ctx context.Context, fn func(context.Context) error) (err error) {
-	return d.runInNamedTx(ctx, d.id, fn)
-}
-
-func (d *DB) RunInSubTx(ctx context.Context, fn func(context.Context) error) (err error) {
-	return d.runInNamedSubTx(ctx, d.id, fn)
-}
-
-func (d *DB) RunInTx2[T any](ctx context.Context, fn func(context.Context) (T, error)) (res T, err error) {
-	return d.runInNamedTx2(ctx, d.id, fn)
-}
-
-func (d *DB) RunInSubTx2[T any](ctx context.Context, fn func(context.Context) (T, error)) (res T, err error) {
-	return d.runInNamedSubTx2(ctx, d.id, fn)
-}
-
-func (d *DB) runInNamedTx(ctx context.Context, name string, fn func(context.Context) error) (err error) {
-	if IsNamedTx(ctx, name) {
-		return fn(ctx)
-	}
-
-	tx, err := d.db.BeginTx(ctx, NamedTxOptions(ctx, name))
-	if err != nil {
-		return err
-	}
-
-	defer func() {
-		if p := recover(); p != nil {
-			_ = tx.Rollback()
-			panic(p)
-		} else if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	ctx = WithNamedValue(ctx, name, &Tx{
-		tx:  tx,
-		fns: d.fns,
+// RunInTx runs fn in a transaction and commits it if fn returns nil.
+//
+// If ctx already carries a transaction for this DB (that is, RunInTx is
+// called from inside another RunInTx), fn joins that transaction instead of
+// starting a new one: only the outermost call commits or rolls back.
+//
+// The transaction is rolled back if fn returns an error, panics, or calls
+// runtime.Goexit (for example via t.FailNow).
+func (d *DB) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	_, err := d.RunInTx2(ctx, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, fn(ctx)
 	})
-	if err := fn(ctx); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return err
 }
 
-func (d *DB) runInNamedTx2[T any](ctx context.Context, name string, fn func(context.Context) (T, error)) (res T, err error) {
-	if IsNamedTx(ctx, name) {
-		return fn(ctx)
-	}
+// RunInSubTx runs fn inside a savepoint of the transaction carried by ctx.
+// If fn returns an error, the work done by fn is rolled back to the
+// savepoint and the outer transaction can continue. It returns ErrOutOfTx if
+// ctx does not carry a transaction.
+func (d *DB) RunInSubTx(ctx context.Context, fn func(context.Context) error) error {
+	_, err := d.RunInSubTx2(ctx, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, fn(ctx)
+	})
+	return err
+}
+
+// RunInTx2 is RunInTx for a fn that returns a value.
+func (d *DB) RunInTx2[T any](ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
 	var zero T
-	tx, err := d.db.BeginTx(ctx, NamedTxOptions(ctx, name))
+	if IsNamedTx(ctx, d.id) {
+		res, err := fn(ctx)
+		if err != nil {
+			return zero, err
+		}
+		return res, nil
+	}
+
+	tx, err := d.db.BeginTx(ctx, NamedTxOptions(ctx, d.id))
 	if err != nil {
 		return zero, err
 	}
 
+	// Roll back on error, panic and runtime.Goexit alike.
+	committed := false
 	defer func() {
-		if p := recover(); p != nil {
-			_ = tx.Rollback()
-			panic(p)
-		} else if err != nil {
+		if !committed {
 			_ = tx.Rollback()
 		}
 	}()
 
-	ctx = WithNamedValue(ctx, name, &Tx{
-		tx:  tx,
-		fns: d.fns,
-	})
-	res, err = fn(ctx)
+	res, err := fn(WithNamedValue(ctx, d.id, newTx(tx, d.fns)))
 	if err != nil {
 		return zero, err
 	}
 
+	committed = true
 	if err := tx.Commit(); err != nil {
 		return zero, err
 	}
@@ -176,79 +158,56 @@ func (d *DB) runInNamedTx2[T any](ctx context.Context, name string, fn func(cont
 	return res, nil
 }
 
-func (d *DB) runInNamedSubTx(ctx context.Context, name string, fn func(context.Context) error) (err error) {
-	tx, ok := NamedValue(ctx, name)
-	if !ok {
-		return ErrOutOfTx
-	}
-
-	var once sync.Once
-	id := uuid.NewV7().String()
-	rollback := func() (err error) {
-		once.Do(func() {
-			_, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+pq.QuoteIdentifier(id))
-		})
-		return err
-	}
-	release := func() (err error) {
-		once.Do(func() {
-			_, err = tx.ExecContext(ctx, "RELEASE SAVEPOINT "+pq.QuoteIdentifier(id))
-		})
-		return err
-	}
-
-	_, err = tx.ExecContext(ctx, "SAVEPOINT "+pq.QuoteIdentifier(id))
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = rollback()
-	}()
-
-	err = fn(ctx)
-	if err != nil {
-		return err
-	}
-	return release()
-}
-
-func (d *DB) runInNamedSubTx2[T any](ctx context.Context, name string, fn func(context.Context) (T, error)) (zero T, err error) {
-	tx, ok := NamedValue(ctx, name)
+// RunInSubTx2 is RunInSubTx for a fn that returns a value.
+func (d *DB) RunInSubTx2[T any](ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
+	t, ok := namedTx(ctx, d.id)
 	if !ok {
 		return zero, ErrOutOfTx
 	}
 
-	var once sync.Once
-	id := uuid.NewV7().String()
-	rollback := func() (err error) {
-		once.Do(func() {
-			_, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+pq.QuoteIdentifier(id))
-		})
-		return err
-	}
-	release := func() (err error) {
-		once.Do(func() {
-			_, err = tx.ExecContext(ctx, "RELEASE SAVEPOINT "+pq.QuoteIdentifier(id))
-		})
-		return err
-	}
-
-	_, err = tx.ExecContext(ctx, "SAVEPOINT "+pq.QuoteIdentifier(id))
-	if err != nil {
+	sp := t.nextSavepoint()
+	dbtx := t.Tx()
+	if _, err := dbtx.ExecContext(ctx, "SAVEPOINT "+sp); err != nil {
 		return zero, err
 	}
+
+	// Roll back to the savepoint if fn panics or calls runtime.Goexit.
+	done := false
 	defer func() {
-		_ = rollback()
+		if !done {
+			_ = rollbackToSavepoint(ctx, dbtx, sp)
+		}
 	}()
 
 	res, err := fn(ctx)
+	done = true
 	if err != nil {
+		if rbErr := rollbackToSavepoint(ctx, dbtx, sp); rbErr != nil {
+			return zero, errors.Join(err, rbErr)
+		}
 		return zero, err
 	}
-	if err := release(); err != nil {
+
+	if _, err := dbtx.ExecContext(context.WithoutCancel(ctx), "RELEASE SAVEPOINT "+sp); err != nil {
 		return zero, err
 	}
+
 	return res, nil
+}
+
+// rollbackToSavepoint undoes the work done since the savepoint and releases
+// it. It ignores ctx cancellation, so that a sub transaction whose ctx has
+// expired is still rolled back.
+// The savepoint is only released if the rollback succeeded, otherwise the
+// release would keep the work that should have been undone.
+func rollbackToSavepoint(ctx context.Context, dbtx DBTX, sp string) error {
+	ctx = context.WithoutCancel(ctx)
+	if _, err := dbtx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+sp); err != nil {
+		return err
+	}
+	_, err := dbtx.ExecContext(ctx, "RELEASE SAVEPOINT "+sp)
+	return err
 }
 
 func (d *DB) Unwrap() *sql.DB {
@@ -259,13 +218,33 @@ func (d *DB) IsTx(ctx context.Context) bool {
 	return IsNamedTx(ctx, d.id)
 }
 
+// Tx is the transaction stored in the context by RunInTx.
 type Tx struct {
-	tx  *sql.Tx
-	fns []func(DBTX) DBTX
+	tx   *sql.Tx
+	dbtx DBTX // tx wrapped by the DB's fns, built once.
+	sp   atomic.Uint64
 }
 
+func newTx(tx *sql.Tx, fns []func(DBTX) DBTX) *Tx {
+	return &Tx{
+		tx:   tx,
+		dbtx: apply(tx, fns...),
+	}
+}
+
+// Tx returns the wrapped *sql.Tx.
 func (t *Tx) Tx() DBTX {
-	return apply(t.tx, t.fns...)
+	if t.dbtx == nil {
+		return t.tx
+	}
+
+	return t.dbtx
+}
+
+// nextSavepoint returns a savepoint name that is unique within the
+// transaction.
+func (t *Tx) nextSavepoint() string {
+	return "sp_" + strconv.FormatUint(t.sp.Add(1), 10)
 }
 
 func (t *Tx) Unwrap() *sql.Tx {

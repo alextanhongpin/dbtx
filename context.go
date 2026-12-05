@@ -50,10 +50,15 @@ func WithNamedValue(ctx context.Context, id string, tx *Tx) context.Context {
 }
 
 func NamedValue(ctx context.Context, id string) (DBTX, bool) {
-	tx, ok := ctx.Value(ctxKey(id)).(*Tx)
+	tx, ok := namedTx(ctx, id)
 	if !ok {
 		return nil, false
 	}
 
 	return tx.Tx(), true
+}
+
+func namedTx(ctx context.Context, id string) (*Tx, bool) {
+	tx, ok := ctx.Value(ctxKey(id)).(*Tx)
+	return tx, ok
 }
