@@ -110,17 +110,44 @@ The bind-mounted `tmp` directory is retained.
 | Method | Behavior |
 | --- | --- |
 | `DB()` | Returns the wrapped connection pool. |
-| `DBTx(ctx)` | Returns the transaction in context, otherwise the pool. |
-| `Tx(ctx)` | Requires a transaction in context; panics with `ErrNotTransaction` otherwise. |
-| `RunInTx(ctx, fn)` | Starts and commits a transaction; rolls back on error or panic, then re-panics. Joins an existing transaction with the same ID. |
-| `RunInSubTx(ctx, fn)` | Uses a savepoint inside an existing transaction; returns `ErrOutOfTx` without one. |
-| `RunInTx2(ctx, fn)` | Like `RunInTx`, with a typed result and error. |
+| `DBTx(ctx)` | Returns this DB's transaction from context, otherwise the pool. |
+| `Tx(ctx)` | Requires this DB's transaction in context; panics with `ErrOutOfTx` otherwise. |
+| `IsTx(ctx)` | Reports whether ctx carries this DB's transaction. |
+| `RunInTx(ctx, fn, opts...)` | Starts a transaction and commits it if `fn` returns nil. Rolls back if `fn` returns an error, panics (the panic is re-raised) or calls `runtime.Goexit` (`t.FailNow`). Joins a transaction already in ctx. |
+| `RunInSubTx(ctx, fn)` | Runs `fn` inside a savepoint of the transaction in ctx; returns `ErrOutOfTx` without one. |
+| `RunInTx2(ctx, fn, opts...)` | Like `RunInTx`, with a typed result and error. |
 | `RunInSubTx2(ctx, fn)` | Like `RunInSubTx`, with a typed result and error. |
 
-Always pass the callback's `ctx` to repositories and queries. Nested `RunInTx`
-calls join the outer transaction; only its owner commits. Handle an inner
-savepoint error inside the outer callback if you want the outer work to commit.
-Returning that error from the outer callback rolls back the whole transaction.
+`UnitOfWork` covers `DB`, `DBTx`, `Tx`, `IsTx`, `RunInTx` and `RunInSubTx`.
+
+Always pass the callback's `ctx` to repositories and queries. That ctx carries
+a `*sql.Tx`, which runs one statement at a time: do not share it across
+goroutines.
+
+### Which calls share a transaction
+
+`dbtx.New(db)` keys transactions on the `*sql.DB` pool. `DB`s created by `New`
+with the same pool join each other's transactions; `DB`s on different pools
+never do, so two databases need no extra configuration.
+
+`dbtx.NewNamed(id, db)` keys transactions on `id` instead: `DB`s created with the
+same `id` join each other's transactions even if their pools differ. Use it only
+when you want to share a transaction by name. `SetID` is deprecated in favour of
+`NewNamed`.
+
+### Nested calls and rollback-only
+
+A nested `RunInTx` joins the outer transaction; only the outermost call commits
+or rolls back. If a nested `RunInTx` returns an error, the transaction is marked
+rollback-only: the outermost `RunInTx` rolls back and returns
+`dbtx.ErrRollbackOnly`, even if the error was handled and the outer callback
+returned nil. This keeps a swallowed error from committing half of the work.
+
+To recover from an error and keep the outer work, use `RunInSubTx`. It runs the
+callback inside a savepoint; on error the callback's work is rolled back to the
+savepoint (any rollback-only mark set inside it is cleared too), and the outer
+callback can continue. Returning that error from the outer callback still rolls
+back the whole transaction.
 
 ```go
 err := atomic.RunInTx(ctx, func(ctx context.Context) error {
@@ -129,22 +156,55 @@ err := atomic.RunInTx(ctx, func(ctx context.Context) error {
         return err
     })
     if err != nil {
-        // Decide whether this failure is recoverable before continuing.
+        // The savepoint was rolled back. Decide whether this failure is
+        // recoverable before continuing.
         return err
     }
     return nil
 })
 ```
 
-Here `atomic`, `ctx`, `query`, and `args` come from your application. Configure
-isolation with `dbtx.WithTxOptions(ctx, &sql.TxOptions{...})`. For multiple
-databases, call `SetID` with a distinct ID per database before sharing clients;
-repositories joining the same database must use the same ID. Context lookup is
-by ID, not by connection identity.
+Here `atomic`, `ctx`, `query`, and `args` come from your application.
+Savepoints need driver support: PostgreSQL, SQLite and MySQL (InnoDB) support
+them. The savepoint is rolled back even if the callback's ctx has expired, and
+errors from rolling back or releasing it are returned joined with the
+callback's error.
+
+### Transaction options
+
+Pass options per call:
+
+```go
+err := atomic.RunInTx(ctx, fn, &sql.TxOptions{Isolation: sql.LevelSerializable})
+```
+
+Options apply to that transaction only. They take precedence over options set
+on ctx with `WithTxOptions` and `WithNamedTxOptions`, which are deprecated. A
+nested `RunInTx` whose options are stricter than the outer transaction's, that
+is read-write inside a read-only transaction or a higher isolation level, does
+not call its callback and returns `dbtx.ErrIncompatibleTxOptions`. A nested call
+without options joins any transaction.
+
+### Deprecated API
+
+| Deprecated | Use instead |
+| --- | --- |
+| `SetID` | `NewNamed` |
+| `WithTxOptions`, `TxOptions`, `WithNamedTxOptions`, `NamedTxOptions` | Options passed to `RunInTx` |
+| `IsTx(ctx)`, `Value(ctx)` | `(*DB).IsTx`, `(*DB).DBTx`, `(*DB).Tx` |
+| `WithValue`, `WithNamedValue` | The ctx passed to the `RunInTx` callback |
+| `ErrNotTransaction` | `ErrOutOfTx` (it is now an alias) |
+
+The package-level `IsTx` and `Value` see transactions started by a `DB` created
+by `New` (any pool) or by `NewNamed(dbtx.ID, ...)`.
 
 ## Query wrappers
 
 `dbtx.New(db, wrappers...)` accepts `func(dbtx.DBTX) dbtx.DBTX` middleware.
+Wrappers are applied once to the pool and once to each transaction. They see
+the queries you run and the `SAVEPOINT`, `ROLLBACK TO SAVEPOINT` and
+`RELEASE SAVEPOINT` statements of `RunInSubTx`, but not `BEGIN`, `COMMIT` or
+`ROLLBACK`, which go through `*sql.DB` and `*sql.Tx` directly.
 The bundled logger implements this wrapper:
 
 ```go

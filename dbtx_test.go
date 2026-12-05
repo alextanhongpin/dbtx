@@ -389,3 +389,236 @@ func (l *InMemoryLogger) Log(ctx context.Context, method, query string, args ...
 		Args:   args,
 	})
 }
+
+func TestDefaultKeyPerPool(t *testing.T) {
+	poolA := dbtest.DB(t)
+	poolB := dbtest.DB(t)
+	a := dbtx.New(poolA)
+	a2 := dbtx.New(poolA)
+	b := dbtx.New(poolB)
+
+	is := assert.New(t)
+	err := a.RunInTx(t.Context(), func(aCtx context.Context) error {
+		is.True(a.IsTx(aCtx))
+		is.True(a2.IsTx(aCtx), "instances sharing a pool join")
+		is.False(b.IsTx(aCtx), "instances on different pools do not join")
+
+		return b.RunInTx(aCtx, func(bCtx context.Context) error {
+			is.True(a.IsTx(bCtx))
+			is.True(b.IsTx(bCtx))
+			is.NotEqual(a.Tx(bCtx), b.Tx(bCtx))
+			return nil
+		})
+	})
+	is.NoError(err)
+}
+
+func TestNewNamed(t *testing.T) {
+	sqlDB := dbtest.DB(t)
+	reset(t, sqlDB)
+	a := dbtx.NewNamed("shared", sqlDB)
+	b := dbtx.NewNamed("shared", dbtest.DB(t))
+	c := dbtx.NewNamed("other", sqlDB)
+
+	is := assert.New(t)
+	is.Equal("shared", a.ID())
+	err := a.RunInTx(t.Context(), func(aCtx context.Context) error {
+		is.True(dbtx.IsNamedTx(aCtx, "shared"))
+		is.True(b.IsTx(aCtx), "same id joins, even on another pool")
+		is.False(c.IsTx(aCtx), "different id does not join")
+
+		// b runs in a's transaction, and does not commit it.
+		is.NoError(b.RunInTx(aCtx, func(bCtx context.Context) error {
+			create(t, b, bCtx, 1)
+			return nil
+		}))
+		count(t, a, aCtx, 1)
+		return ErrRollback
+	})
+	is.ErrorIs(err, ErrRollback)
+	count(t, a, t.Context(), 0)
+}
+
+func TestTxOutOfTx(t *testing.T) {
+	db := dbtx.New(dbtest.DB(t))
+
+	is := assert.New(t)
+	is.Equal(dbtx.ErrOutOfTx, dbtx.ErrNotTransaction)
+	is.PanicsWithValue(dbtx.ErrOutOfTx, func() {
+		db.Tx(t.Context())
+	})
+}
+
+func TestRollbackOnly(t *testing.T) {
+	t.Run("swallowed nested error", func(t *testing.T) {
+		sqlDB := dbtest.DB(t)
+		reset(t, sqlDB)
+		db := dbtx.New(sqlDB)
+
+		is := assert.New(t)
+		err := db.RunInTx(t.Context(), func(txCtx context.Context) error {
+			create(t, db, txCtx, 1)
+
+			nestedErr := db.RunInTx(txCtx, func(ctx context.Context) error {
+				create(t, db, ctx, 2)
+				return ErrRollback
+			})
+			is.ErrorIs(nestedErr, ErrRollback)
+
+			// The error is swallowed.
+			return nil
+		})
+		is.Equal(dbtx.ErrRollbackOnly, err)
+		count(t, db, t.Context(), 0)
+	})
+
+	t.Run("outer error wins", func(t *testing.T) {
+		sqlDB := dbtest.DB(t)
+		reset(t, sqlDB)
+		db := dbtx.New(sqlDB)
+
+		outerErr := errors.New("outer")
+		err := db.RunInTx(t.Context(), func(txCtx context.Context) error {
+			_ = db.RunInTx(txCtx, func(ctx context.Context) error {
+				return ErrRollback
+			})
+			return outerErr
+		})
+		assert.Equal(t, outerErr, err)
+	})
+
+	t.Run("nested error inside rolled back sub tx", func(t *testing.T) {
+		sqlDB := dbtest.DB(t)
+		reset(t, sqlDB)
+		db := dbtx.New(sqlDB)
+
+		is := assert.New(t)
+		err := db.RunInTx(t.Context(), func(txCtx context.Context) error {
+			create(t, db, txCtx, 1)
+
+			subErr := db.RunInSubTx(txCtx, func(ctx context.Context) error {
+				create(t, db, ctx, 2)
+				return db.RunInTx(ctx, func(ctx context.Context) error {
+					create(t, db, ctx, 3)
+					return ErrRollback
+				})
+			})
+			is.ErrorIs(subErr, ErrRollback)
+
+			return nil
+		})
+		is.NoError(err, "the savepoint undid the work that marked the tx")
+		count(t, db, t.Context(), 1)
+	})
+
+	t.Run("sub tx error does not mark", func(t *testing.T) {
+		sqlDB := dbtest.DB(t)
+		reset(t, sqlDB)
+		db := dbtx.New(sqlDB)
+
+		is := assert.New(t)
+		err := db.RunInTx(t.Context(), func(txCtx context.Context) error {
+			create(t, db, txCtx, 1)
+			is.ErrorIs(db.RunInSubTx(txCtx, func(ctx context.Context) error {
+				create(t, db, ctx, 2)
+				return ErrRollback
+			}), ErrRollback)
+			return nil
+		})
+		is.NoError(err)
+		count(t, db, t.Context(), 1)
+	})
+}
+
+// txSettings returns the read-only and isolation settings of the current
+// transaction.
+func txSettings(t *testing.T, db *dbtx.DB, ctx context.Context) (readOnly, isolation string) {
+	t.Helper()
+
+	err := db.Tx(ctx).QueryRowContext(ctx,
+		`select current_setting('transaction_read_only'), current_setting('transaction_isolation')`,
+	).Scan(&readOnly, &isolation)
+	assert.NoError(t, err)
+	return readOnly, isolation
+}
+
+func TestTxOptions(t *testing.T) {
+	t.Run("per call", func(t *testing.T) {
+		db := dbtx.New(dbtest.DB(t))
+		ctx := t.Context()
+
+		is := assert.New(t)
+		is.NoError(db.RunInTx(ctx, func(ctx context.Context) error {
+			readOnly, isolation := txSettings(t, db, ctx)
+			is.Equal("on", readOnly)
+			is.Equal("serializable", isolation)
+			return nil
+		}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelSerializable}))
+
+		// The options of the previous call do not leak into this one.
+		is.NoError(db.RunInTx(ctx, func(ctx context.Context) error {
+			readOnly, isolation := txSettings(t, db, ctx)
+			is.Equal("off", readOnly)
+			is.Equal("read committed", isolation)
+			return nil
+		}))
+	})
+
+	t.Run("per call takes precedence over ctx", func(t *testing.T) {
+		db := dbtx.New(dbtest.DB(t))
+		ctx := dbtx.WithTxOptions(t.Context(), &sql.TxOptions{ReadOnly: true})
+
+		is := assert.New(t)
+		is.NoError(db.RunInTx(ctx, func(ctx context.Context) error {
+			readOnly, _ := txSettings(t, db, ctx)
+			is.Equal("on", readOnly, "ctx options apply without per-call options")
+			return nil
+		}))
+		is.NoError(db.RunInTx(ctx, func(ctx context.Context) error {
+			readOnly, _ := txSettings(t, db, ctx)
+			is.Equal("off", readOnly)
+			return nil
+		}, &sql.TxOptions{}))
+	})
+
+	t.Run("stricter inner options are rejected", func(t *testing.T) {
+		db := dbtx.New(dbtest.DB(t))
+
+		tests := []struct {
+			name    string
+			outer   *sql.TxOptions
+			inner   *sql.TxOptions
+			wantErr bool
+		}{
+			{"write inside read-only", &sql.TxOptions{ReadOnly: true}, &sql.TxOptions{}, true},
+			{"higher isolation", &sql.TxOptions{Isolation: sql.LevelReadCommitted}, &sql.TxOptions{Isolation: sql.LevelSerializable}, true},
+			{"higher isolation than default", nil, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, true},
+			{"read-only inside read-write", &sql.TxOptions{}, &sql.TxOptions{ReadOnly: true}, false},
+			{"lower isolation", &sql.TxOptions{Isolation: sql.LevelSerializable}, &sql.TxOptions{Isolation: sql.LevelReadCommitted}, false},
+			{"no inner options", &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelSerializable}, nil, false},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				is := assert.New(t)
+
+				var called bool
+				var innerErr error
+				err := db.RunInTx(t.Context(), func(ctx context.Context) error {
+					innerErr = db.RunInTx(ctx, func(ctx context.Context) error {
+						called = true
+						return nil
+					}, tt.inner)
+					return nil
+				}, tt.outer)
+				is.NoError(err, "a rejected inner call does not mark the tx rollback-only")
+				if tt.wantErr {
+					is.ErrorIs(innerErr, dbtx.ErrIncompatibleTxOptions)
+					is.False(called)
+				} else {
+					is.NoError(innerErr)
+					is.True(called)
+				}
+			})
+		}
+	})
+}
