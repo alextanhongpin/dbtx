@@ -531,7 +531,7 @@ err = relay.Run(ctx)
 | `ErrDeadLetter` from the handler | `durable.Permanent(err)` |
 | `Backoff func(*Message) time.Duration` | `TopicConfig.Backoff` (`durable.Backoff`, by attempt) |
 | `Count(ctx)` (visible messages) | `Count(ctx, topic) (Counts{Pending, Running, Dead}, error)` |
-| `DeadLetters(ctx, int32) []*Message` | `DeadLetters(ctx, int) []DeadEvent` |
+| `DeadLetters(ctx, int32) []*Message` | `DeadLetters(ctx, topic, int) []DeadEvent` (topic `""` for all; ordered by when events died) |
 | `Requeue(ctx, id)` | `Requeue(ctx, id)` |
 | `Purge(ctx, StatusDone, before)` | `PurgePublished(ctx, cutoff, limit)` |
 | `Purge(ctx, StatusDead, before)` | none yet ([TODO](../TODO.md#parity-gaps-with-the-removed-modules)); `Requeue` or delete dead rows by hand |

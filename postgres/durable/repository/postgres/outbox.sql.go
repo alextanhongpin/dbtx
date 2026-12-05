@@ -203,9 +203,16 @@ func (q *Queries) CountEvents(ctx context.Context, topic string) (CountEventsRow
 }
 
 const deadEvents = `-- name: DeadEvents :many
-SELECT id, topic, type, attempts, coalesce(last_error, '')::text AS last_error
-FROM durable.outbox_events WHERE status = 'dead' ORDER BY created_at LIMIT $1::integer
+SELECT id, topic, type, attempts, coalesce(last_error, '')::text AS last_error, updated_at AS died_at
+FROM durable.outbox_events
+WHERE status = 'dead' AND ($1::text = '' OR topic = $1::text)
+ORDER BY updated_at, id LIMIT $2::integer
 `
+
+type DeadEventsParams struct {
+	Topic string
+	Lim   int32
+}
 
 type DeadEventsRow struct {
 	ID        uuid.UUID
@@ -213,10 +220,13 @@ type DeadEventsRow struct {
 	Type      string
 	Attempts  int32
 	LastError string
+	DiedAt    time.Time
 }
 
-func (q *Queries) DeadEvents(ctx context.Context, lim int32) ([]DeadEventsRow, error) {
-	rows, err := q.db.QueryContext(ctx, deadEvents, lim)
+// topic ” lists every topic. Ordered by when the event died (updated_at,
+// which PurgeDead's cutoff also uses), served by outbox_events_dead_idx.
+func (q *Queries) DeadEvents(ctx context.Context, arg DeadEventsParams) ([]DeadEventsRow, error) {
+	rows, err := q.db.QueryContext(ctx, deadEvents, arg.Topic, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -230,6 +240,7 @@ func (q *Queries) DeadEvents(ctx context.Context, lim int32) ([]DeadEventsRow, e
 			&i.Type,
 			&i.Attempts,
 			&i.LastError,
+			&i.DiedAt,
 		); err != nil {
 			return nil, err
 		}
