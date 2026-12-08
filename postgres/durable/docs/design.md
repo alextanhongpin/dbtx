@@ -56,7 +56,7 @@ already works elsewhere; the existing modules' tests are the reference for what
 | Topic | Choice |
 | --- | --- |
 | Module | `github.com/alextanhongpin/dbtx/postgres/durable`, Go 1.27+ |
-| Database API | `database/sql` through root `dbtx` (`RunInTx`, `DBTx(ctx)`, context transaction IDs) |
+| Database API | `database/sql` through root `dbtx` (`RunInTx`, `DBTx(ctx)`; transactions keyed per `*sql.DB` pool, or by name with `NewNamed`) |
 | Driver | Any `database/sql` driver; tests use `lib/pq`. The library itself only depends on `database/sql` (D3). |
 | PostgreSQL | 16+; `transaction_timeout` is set on 17+. IDs are UUIDv7 generated in Go |
 | Schema | Dedicated PostgreSQL schema `durable`, so tables never collide with the existing `dbtx.*` tables |

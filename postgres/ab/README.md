@@ -69,8 +69,11 @@ one-subject example demonstrates the calls and returns `insufficient_data`.
 - `Results` aggregates both variants in one database snapshot. An active experiment's
   results are provisional. Shared locks allow different subjects to be recorded
   concurrently. PostgreSQL isolation/serialization errors are returned to callers.
-- The repository joins the caller's `dbtx` transaction. Configure matching context
-  IDs and use the same database for atomic business writes and conversion recording.
+- The repository joins the caller's `dbtx` transaction when the caller's DB is a
+  `dbtx.New` on the same `*sql.DB` pool, so use that pool for atomic business
+  writes and conversion recording. A failed `Assign` or `Record` inside the caller's
+  transaction marks it rollback-only: the outer `RunInTx` returns
+  `dbtx.ErrRollbackOnly`; use `RunInSubTx` to handle the error and still commit.
   Closure becomes visible to other transactions on commit. Assignment and recording
   hold their experiment locks until the caller's transaction ends. Avoid upgrading
   shared locks by closing an experiment inside transactions that also enroll or

@@ -71,6 +71,13 @@ atomic := dbtx.New(sqlDB)
 // your own queries use atomic.DBTx(txCtx).
 ```
 
+Every `dbtx.New` DB on the same `*sql.DB` pool joins the same transaction; a DB
+on a different pool never does (use `dbtx.NewNamed` to share one by name). If a
+durable call fails inside your transaction, treat the transaction as lost: calls
+that write through `RunInTx` mark it rollback-only, so your outer `RunInTx`
+returns `dbtx.ErrRollbackOnly`. Wrap the call in `atomic.RunInSubTx` to handle
+the error and still commit.
+
 ## Guarantees
 
 | Scope | Guarantee |

@@ -120,9 +120,12 @@ limited to 1,000,000 decisions; continue with a fresh run after that limit.
 All writes serialize on a PostgreSQL run row; different runs remain concurrent.
 The ledger, feedback, statistics, and sequence update together. Methods join an
 existing `dbtx` transaction in context; only its owner commits. Use the callback's
-context for every operation. If multiple databases share a context, set distinct
-transaction IDs through `repo.SetID`. Handle operation errors by rolling back the
-outer transaction. Avoid expensive work inside a transaction holding a run lock.
+context for every operation. The repository joins transactions of any `dbtx.New`
+DB on the same `*sql.DB` pool and never those of another pool, so databases on
+different pools can share a context. An error from a write, `Summary` or
+`Trajectory` marks the outer transaction rollback-only: its `RunInTx` returns
+`dbtx.ErrRollbackOnly`, so roll it back, or wrap the operation in
+`repo.RunInSubTx` to handle the error and still commit. Avoid expensive work inside a transaction holding a run lock.
 
 Inspect errors with `errors.Is`: `ErrInvalid`, `ErrNotExist`, `ErrClosed`, and
 `ErrConflict`. SQL/cancellation errors propagate. `Bandit` is concurrency-safe

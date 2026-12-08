@@ -3,7 +3,7 @@ module github.com/alextanhongpin/dbtx/postgres/bandit
 go 1.27.0
 
 require (
-	github.com/alextanhongpin/dbtx v0.1.0
+	github.com/alextanhongpin/dbtx v0.2.0
 	github.com/alextanhongpin/dbtx/testing/dbtest v0.0.1
 	github.com/lib/pq v1.12.3
 )

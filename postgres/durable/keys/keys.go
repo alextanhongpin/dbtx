@@ -184,7 +184,7 @@ func Derive(parts ...string) string {
 // different body. It must not run inside a transaction: the claim has to be
 // visible to concurrent callers immediately.
 func (k *Keys) Begin(ctx context.Context, req Request) (*Claim, error) {
-	if k.cfg.DB.IsTx(ctx) || dbtx.IsTx(ctx) {
+	if pg.InTx(ctx, k.cfg.DB) {
 		return nil, durable.ErrTxInContext
 	}
 	if req.Scope == "" || req.Key == "" {
