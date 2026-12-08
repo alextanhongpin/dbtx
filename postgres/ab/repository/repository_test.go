@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alextanhongpin/dbtx"
 	"github.com/alextanhongpin/dbtx/postgres/ab"
 	"github.com/alextanhongpin/dbtx/postgres/ab/repository"
 	"github.com/alextanhongpin/dbtx/testing/dbtest"
@@ -279,10 +278,9 @@ func testErrors(t *testing.T, r *repository.Repository) {
 	if !strings.Contains(err.Error(), "repository load") {
 		t.Fatal("missing operation context")
 	}
-	ctx = dbtx.WithTxOptions(t.Context(), &sql.TxOptions{ReadOnly: true})
-	err = r.RunInTx(ctx, func(ctx context.Context) error {
+	err = r.RunInTx(t.Context(), func(ctx context.Context) error {
 		return r.Create(ctx, ab.Experiment{ID: "readonly", Control: "a", Treatment: "b"})
-	})
+	}, &sql.TxOptions{ReadOnly: true})
 	var pgErr *pq.Error
 	if !errors.As(err, &pgErr) || pgErr.Code != "25006" || !strings.Contains(err.Error(), "repository create") {
 		t.Fatalf("database error lost: %v", err)

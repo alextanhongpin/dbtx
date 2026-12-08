@@ -14,7 +14,7 @@ PostgreSQL 16; 9 packages, 68 test functions). Remaining work is under
 ### Phase 0: decisions and scaffolding
 
 - [x] Resolve every open decision with its proposed default (D6, Q1–Q11)
-- [x] Module `github.com/alextanhongpin/dbtx/postgres/durable` (Go 1.27) on root `dbtx` v0.1.0 and `lib/pq`
+- [x] Module `github.com/alextanhongpin/dbtx/postgres/durable` (Go 1.27) on root `dbtx` v0.2.0 and `lib/pq`
 - [x] `repository/schema.sql`, `migrations/0001_init.sql`, exported `Schema` and `Migrations`
 - [x] Schema `durable`, `fencing_seq`, `text` + `CHECK` statuses; schema applies twice
 - [x] Package skeletons (D4)

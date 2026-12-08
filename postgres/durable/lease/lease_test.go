@@ -260,3 +260,48 @@ func TestHeartbeatInterval(t *testing.T) {
 		t.Fatalf("%d heartbeats in 1s with TTL 900ms, want about 3", got)
 	}
 }
+
+// A locker built on a NewNamed DB must still reject a transaction started by a
+// dbtx.New DB on the same pool.
+func TestRejectsSamePoolTransactionWithNamedDB(t *testing.T) {
+	sqlDB := durabletest.NewDB(t)
+	l, _ := newLocker(t, lease.Config{DB: dbtx.NewNamed("lease", sqlDB)})
+	err := dbtx.New(sqlDB).RunInTx(t.Context(), func(txCtx context.Context) error {
+		_, err := l.TryAcquire(txCtx, "k")
+		return err
+	})
+	if !errors.Is(err, lease.ErrTxInContext) {
+		t.Fatalf("want ErrTxInContext, got %v", err)
+	}
+}
+
+// RunInFencedTx runs at READ COMMITTED even when the database default is
+// stricter.
+func TestFencedTxUsesReadCommitted(t *testing.T) {
+	sqlDB := durabletest.NewDB(t)
+	if _, err := sqlDB.ExecContext(t.Context(), `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = %L', current_database(), 'serializable'); END $$`); err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxIdleConns(0) // new connections pick up the database default.
+	db := dbtx.New(sqlDB)
+	var def string
+	if err := db.RunInTx(t.Context(), func(ctx context.Context) error {
+		return db.Tx(ctx).QueryRowContext(ctx, `SHOW transaction_isolation`).Scan(&def)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if def != "serializable" {
+		t.Fatalf("database default not applied: %q", def)
+	}
+	l, _ := newLocker(t, lease.Config{DB: db})
+	var got string
+	err := l.RunInFencedTx(t.Context(), "k", func(ctx context.Context, _ lease.Lease) error {
+		return db.Tx(ctx).QueryRowContext(ctx, `SHOW transaction_isolation`).Scan(&got)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "read committed" {
+		t.Fatalf("want read committed, got %q", got)
+	}
+}

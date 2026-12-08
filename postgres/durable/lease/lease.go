@@ -144,7 +144,7 @@ func asLease(h *held, err error) (Lease, error) {
 }
 
 func (l *Locker) checkContext(ctx context.Context) error {
-	if l.cfg.DB.IsTx(ctx) || dbtx.IsTx(ctx) {
+	if pg.InTx(ctx, l.cfg.DB) {
 		return ErrTxInContext
 	}
 	return context.Cause(ctx)
@@ -253,7 +253,7 @@ func (h *held) Renew(ctx context.Context) error {
 // Release ends local ownership before the remote request. A failed remote
 // release may be retried; it never clears a successor.
 func (h *held) Release(ctx context.Context) error {
-	if h.locker.cfg.DB.IsTx(ctx) || dbtx.IsTx(ctx) {
+	if pg.InTx(ctx, h.locker.cfg.DB) {
 		return ErrTxInContext
 	}
 	if err := h.keeper.BeginOp(ctx, false); err != nil {
@@ -293,7 +293,6 @@ func (h *held) RunInFencedTx(ctx context.Context, fn func(context.Context) error
 	cfg := h.locker.cfg
 	txCtx, cancel := context.WithTimeout(ctx, cfg.TransactionTimeout)
 	defer cancel()
-	txCtx = dbtx.WithNamedTxOptions(txCtx, cfg.DB.ID(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	defer h.keeper.Unprotect()
 	callbackDone := false
 	err := cfg.DB.RunInTx(txCtx, func(txCtx context.Context) error {
@@ -323,7 +322,7 @@ func (h *held) RunInFencedTx(ctx context.Context, fn func(context.Context) error
 		}
 		callbackDone = true
 		return nil
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		outcome := durable.TxRolledBack
 		if callbackDone {

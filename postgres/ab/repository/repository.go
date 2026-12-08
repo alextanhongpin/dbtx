@@ -18,7 +18,9 @@ import (
 //go:embed schema.sql
 var Schema string
 
-// Repository joins transactions using DBTx(ctx). Configure its dbtx ID before use.
+// Repository joins transactions using DBTx(ctx): it joins the transaction of any
+// dbtx.New DB on the same *sql.DB. A failed Assign or Record inside a caller's
+// transaction marks it rollback-only (see dbtx.ErrRollbackOnly).
 // Assignment and recording retain experiment locks until the transaction ends.
 // Close becomes visible on commit. Database deadlock and serialization errors are
 // returned without retries; callers may need to retry their whole transaction.
