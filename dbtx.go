@@ -15,11 +15,6 @@ var (
 	// ctx does not carry a transaction.
 	ErrOutOfTx = errors.New("dbtx: running outside of transaction boundary")
 
-	// ErrNotTransaction is an alias of ErrOutOfTx.
-	//
-	// Deprecated: use ErrOutOfTx.
-	ErrNotTransaction = ErrOutOfTx
-
 	// ErrRollbackOnly is returned by the outermost RunInTx when a nested
 	// RunInTx that joined its transaction returned an error. The
 	// transaction is rolled back, even if the outermost fn returned nil.
@@ -60,12 +55,11 @@ type poolKey struct {
 
 // DB represents a unit of work.
 type DB struct {
-	id    string
-	key   any  // context key of the transaction.
-	named bool // key is ctxKey(id) rather than poolKey.
-	db    *sql.DB
-	dbtx  DBTX // db wrapped by fns, built once.
-	fns   []func(DBTX) DBTX
+	id   string
+	key  any // context key of the transaction.
+	db   *sql.DB
+	dbtx DBTX // db wrapped by fns, built once.
+	fns  []func(DBTX) DBTX
 }
 
 // New returns a DB whose transactions are keyed on the *sql.DB: DBs created
@@ -91,28 +85,14 @@ func New(db *sql.DB, fns ...func(DBTX) DBTX) *DB {
 // packages that each hold their own DB.
 func NewNamed(id string, db *sql.DB, fns ...func(DBTX) DBTX) *DB {
 	d := New(db, fns...)
-	d.setID(id)
+	d.id = id
+	d.key = ctxKey(id)
 	return d
 }
 
-// ID returns the id given to NewNamed, or ID for a DB created by New. It is
-// also the id under which WithNamedTxOptions options are looked up.
+// ID returns the id given to NewNamed, or ID for a DB created by New.
 func (d *DB) ID() string {
 	return d.id
-}
-
-// SetID keys the DB's transactions on id, as NewNamed does. It is not safe to
-// call concurrently with other methods.
-//
-// Deprecated: use NewNamed.
-func (d *DB) SetID(id string) {
-	d.setID(id)
-}
-
-func (d *DB) setID(id string) {
-	d.id = id
-	d.key = ctxKey(id)
-	d.named = true
 }
 
 // DB returns the underlying *sql.DB as DBTX interface, to avoid the caller to
@@ -162,8 +142,7 @@ func (d *DB) Unwrap() *sql.DB {
 // runtime.Goexit (for example via t.FailNow).
 //
 // opts, if given, are the options of the transaction (if several are given,
-// the last non-nil one is used). They take precedence over options set on
-// ctx with the deprecated WithTxOptions and WithNamedTxOptions.
+// the last non-nil one is used).
 //
 // If ctx already carries a transaction for this DB, fn joins it instead of
 // starting a new one, and only the outermost RunInTx commits or rolls back:
@@ -217,12 +196,7 @@ func (d *DB) RunInTx2[T any](ctx context.Context, fn func(context.Context) (T, e
 		return res, nil
 	}
 
-	txOpts := callOpts
-	if txOpts == nil {
-		txOpts = NamedTxOptions(ctx, d.id)
-	}
-
-	tx, err := d.db.BeginTx(ctx, txOpts)
+	tx, err := d.db.BeginTx(ctx, callOpts)
 	if err != nil {
 		return zero, err
 	}
@@ -235,8 +209,8 @@ func (d *DB) RunInTx2[T any](ctx context.Context, fn func(context.Context) (T, e
 		}
 	}()
 
-	t := newTx(tx, d.fns, txOpts)
-	res, err := fn(d.withTx(ctx, t))
+	t := newTx(tx, d.fns, callOpts)
+	res, err := fn(context.WithValue(ctx, d.key, t))
 	if err != nil {
 		return zero, err
 	}
@@ -318,16 +292,6 @@ func rollbackToSavepoint(ctx context.Context, dbtx DBTX, sp string) error {
 func (d *DB) tx(ctx context.Context) (*Tx, bool) {
 	t, ok := ctx.Value(d.key).(*Tx)
 	return t, ok
-}
-
-func (d *DB) withTx(ctx context.Context, t *Tx) context.Context {
-	ctx = context.WithValue(ctx, d.key, t)
-	if !d.named {
-		// Lets the deprecated package-level IsTx and Value see it.
-		ctx = context.WithValue(ctx, defaultKey{}, t)
-	}
-
-	return ctx
 }
 
 func lastTxOptions(opts []*sql.TxOptions) *sql.TxOptions {

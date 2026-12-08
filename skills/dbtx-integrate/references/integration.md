@@ -64,7 +64,7 @@ err := uow.RunInTx(ctx, func(txCtx context.Context) error {
 }, &sql.TxOptions{Isolation: sql.LevelSerializable})
 ```
 
-Options apply to that transaction only. Replace `dbtx.WithTxOptions(ctx, ...)` and `dbtx.WithNamedTxOptions(ctx, id, ...)` with per-call options; both are deprecated, and per-call options take precedence over them. A nested call may pass options to state its requirement: if they are stricter than the outer transaction's (read-write inside read-only, or a higher isolation level), its callback does not run and it returns `dbtx.ErrIncompatibleTxOptions`. Omit options in nested calls that accept whatever the owner chose.
+Options apply to that transaction only. Replace `dbtx.WithTxOptions(ctx, ...)` and `dbtx.WithNamedTxOptions(ctx, id, ...)` with per-call options; both were removed. A nested call may pass options to state its requirement: if they are stricter than the outer transaction's (read-write inside read-only, or a higher isolation level), its callback does not run and it returns `dbtx.ErrIncompatibleTxOptions`. Omit options in nested calls that accept whatever the owner chose.
 
 ## Multiple databases and shared names
 
@@ -75,7 +75,7 @@ orders := dbtx.New(ordersDB)
 billing := dbtx.New(billingDB)
 ```
 
-Use `dbtx.NewNamed(id, db)` only when separately constructed DBs must share a transaction by name; DBs with the same id join even across pools, so never reuse an id for different databases. Replace `d.SetID(id)` after `New` with `NewNamed(id, db)`.
+Use `dbtx.NewNamed(id, db)` only when separately constructed DBs must share a transaction by name; DBs with the same id join even across pools, so never reuse an id for different databases. Replace `d.SetID(id)` after `New` (removed) with `NewNamed(id, db)`.
 
 ## Recovering from errors
 

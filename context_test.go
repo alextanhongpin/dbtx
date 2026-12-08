@@ -2,7 +2,6 @@ package dbtx_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/alextanhongpin/dbtx"
@@ -10,36 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestContext(t *testing.T) {
-	t.Run("tx options", func(t *testing.T) {
-		for _, iso := range []sql.IsolationLevel{
-			sql.LevelDefault,
-			sql.LevelReadUncommitted,
-			sql.LevelReadCommitted,
-			sql.LevelWriteCommitted,
-			sql.LevelRepeatableRead,
-			sql.LevelSnapshot,
-			sql.LevelSerializable,
-			sql.LevelLinearizable,
-		} {
-			for _, readOnly := range []bool{false, true} {
-				want := &sql.TxOptions{
-					Isolation: iso,
-					ReadOnly:  readOnly,
-				}
-				ctx := dbtx.WithTxOptions(context.Background(), want)
-				got := dbtx.TxOptions(ctx)
-				assert.Equal(t, want, got)
-			}
-		}
-	})
-}
-
 func TestContextNamed(t *testing.T) {
-	a := dbtx.New(dbtest.DB(t))
-	a.SetID("a")
-	b := dbtx.New(dbtest.DB(t))
-	b.SetID("b")
+	a := dbtx.NewNamed("a", dbtest.DB(t))
+	b := dbtx.NewNamed("b", dbtest.DB(t))
 
 	is := assert.New(t)
 
