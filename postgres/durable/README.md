@@ -24,7 +24,17 @@ namespace and key instead) and one error vocabulary:
 | `cache` | Typed cache with stampede protection, stale-while-revalidate and versioned writes; key-value operations (`LoadOrStore`, `StoreOnce`, `CompareAndSwap`, `CompareAndDelete`, `LoadAndDelete`, `Expire`, `TTL`, `Exists`) and the `Func`/`Idempotent` memoizers |
 | `durabletest` | Test helpers: isolated database per test, pause gates for fault injection, recording publisher |
 
-Docs, in `docs/`: [learning guide](docs/learning-guide.md) (start here),
+**Integrating?** Start with the [recipes](docs/recipes.md): for each common
+use case (send an email after signup, publish order events, dedupe payment
+webhooks, idempotent `POST /payments`, a singleton worker, caching a slow API,
+a daily report, per-account locking) it tells you which package to use, gives
+a snippet to copy, the guarantees and the usual pitfalls. Each recipe has a
+runnable example (`example_test.go` in each package, also on pkg.go.dev) that
+shows the whole program: setup, the business transaction, the worker side,
+error handling and shutdown.
+
+Docs, in `docs/`: [recipes](docs/recipes.md),
+[learning guide](docs/learning-guide.md) (start here to understand the design),
 [design](docs/design.md), [decisions](docs/decisions.md),
 [failure modes](docs/failure-modes.md), [scenarios](docs/scenarios.md),
 [migrating from the removed modules](docs/migrating.md).
@@ -101,7 +111,9 @@ lists any lease columns a table is missing.
 ## Usage
 
 One snippet per package; `atomic` is the `*dbtx.DB` from setup and `ctx` a
-`context.Context`. More scenarios are in [example_test.go](example_test.go).
+`context.Context`. Use-case recipes with guarantees and pitfalls are in
+[docs/recipes.md](docs/recipes.md); runnable programs are in each package's
+`example_test.go`, and more scenarios in [example_test.go](example_test.go).
 Constructors return `(value, error)`; errors are omitted below where they are
 only checked.
 
@@ -432,6 +444,11 @@ DURABLE_TEST_DSN='postgres://john:123456@127.0.0.1:5432/dev?sslmode=disable' \
     go test -race -count=1 ./...
 go vet ./...
 ```
+
+The runnable examples (`Example*` with an `// Output:` comment in each
+package's `example_test.go`) run too: each package's `TestMain` calls
+`durabletest.Main`, which gives them a fresh database through `DATABASE_URL`
+and skips them when `DURABLE_TEST_DSN` is unset.
 
 `durabletest.Gate` blocks a hook to simulate a stop-the-world pause at an
 exact point; `durable.Hooks` names the points (before heartbeat, before
