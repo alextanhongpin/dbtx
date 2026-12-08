@@ -27,7 +27,7 @@ The callback ctx carries a `*sql.Tx`, which runs one statement at a time. Do not
 
 ## Choose how DBs share a transaction
 
-`dbtx.New(db)` keys the transaction on the `*sql.DB` pool: DBs built by `New` over the same pool join each other's transactions; DBs over different pools never do. Multiple databases need no extra configuration. Use `dbtx.NewNamed(id, db)` only to share a transaction by name; DBs with the same id join even across pools. `SetID` is deprecated; migrate it to `NewNamed` at wiring time.
+`dbtx.New(db)` keys the transaction on the `*sql.DB` pool: DBs built by `New` over the same pool join each other's transactions; DBs over different pools never do. Multiple databases need no extra configuration. Use `dbtx.NewNamed(id, db)` only to share a transaction by name; DBs with the same id join even across pools. `SetID` was removed; migrate it to `NewNamed` at wiring time.
 
 ## Nesting, rollback-only and savepoints
 
@@ -37,9 +37,9 @@ Nested `RunInTx` joins the outer transaction; it does not create savepoints or c
 
 ## Transaction options
 
-Pass options per call: `RunInTx(ctx, fn, &sql.TxOptions{...})`. They apply to that transaction only and take precedence over the deprecated ctx-based `WithTxOptions` and `WithNamedTxOptions`; migrate those. A nested call with stricter options than the outer transaction (read-write inside read-only, or a higher isolation level) does not run its callback and returns `dbtx.ErrIncompatibleTxOptions`. A nested call without options joins any transaction.
+Pass options per call: `RunInTx(ctx, fn, &sql.TxOptions{...})`. They apply to that transaction only. The ctx-based `WithTxOptions` and `WithNamedTxOptions` were removed; migrate them. A nested call with stricter options than the outer transaction (read-write inside read-only, or a higher isolation level) does not run its callback and returns `dbtx.ErrIncompatibleTxOptions`. A nested call without options joins any transaction.
 
-Other deprecated API: package-level `IsTx`, `Value`, `TxOptions`, `WithValue`, `WithNamedValue`, and `ErrNotTransaction` (an alias of `ErrOutOfTx`). Prefer the `*dbtx.DB` methods.
+Removed API: package-level `IsTx`, `Value`, `TxOptions`, `NamedTxOptions`, `WithValue`, `WithNamedValue`, and `ErrNotTransaction`. Use the `*dbtx.DB` methods (`IsTx`, `DBTx`, `Tx`) and `ErrOutOfTx`.
 
 ## Verify
 

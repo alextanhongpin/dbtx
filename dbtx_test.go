@@ -69,13 +69,13 @@ func TestAtomicContext(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("isNotTx", func(t *testing.T) {
-		assert.False(t, dbtx.IsTx(ctx))
+		assert.False(t, atm.IsTx(ctx))
 	})
 
 	t.Run("isTx", func(t *testing.T) {
 		is := assert.New(t)
 		err := atm.RunInTx(ctx, func(txCtx context.Context) error {
-			is.True(dbtx.IsTx(txCtx))
+			is.True(atm.IsTx(txCtx))
 
 			return ErrRollback
 		})
@@ -443,7 +443,6 @@ func TestTxOutOfTx(t *testing.T) {
 	db := dbtx.New(dbtest.DB(t))
 
 	is := assert.New(t)
-	is.Equal(dbtx.ErrOutOfTx, dbtx.ErrNotTransaction)
 	is.PanicsWithValue(dbtx.ErrOutOfTx, func() {
 		db.Tx(t.Context())
 	})
@@ -562,23 +561,6 @@ func TestTxOptions(t *testing.T) {
 			is.Equal("read committed", isolation)
 			return nil
 		}))
-	})
-
-	t.Run("per call takes precedence over ctx", func(t *testing.T) {
-		db := dbtx.New(dbtest.DB(t))
-		ctx := dbtx.WithTxOptions(t.Context(), &sql.TxOptions{ReadOnly: true})
-
-		is := assert.New(t)
-		is.NoError(db.RunInTx(ctx, func(ctx context.Context) error {
-			readOnly, _ := txSettings(t, db, ctx)
-			is.Equal("on", readOnly, "ctx options apply without per-call options")
-			return nil
-		}))
-		is.NoError(db.RunInTx(ctx, func(ctx context.Context) error {
-			readOnly, _ := txSettings(t, db, ctx)
-			is.Equal("off", readOnly)
-			return nil
-		}, &sql.TxOptions{}))
 	})
 
 	t.Run("stricter inner options are rejected", func(t *testing.T) {

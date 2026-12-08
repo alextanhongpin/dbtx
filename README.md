@@ -132,8 +132,7 @@ never do, so two databases need no extra configuration.
 
 `dbtx.NewNamed(id, db)` keys transactions on `id` instead: `DB`s created with the
 same `id` join each other's transactions even if their pools differ. Use it only
-when you want to share a transaction by name. `SetID` is deprecated in favour of
-`NewNamed`.
+when you want to share a transaction by name.
 
 ### Nested calls and rollback-only
 
@@ -178,25 +177,11 @@ Pass options per call:
 err := atomic.RunInTx(ctx, fn, &sql.TxOptions{Isolation: sql.LevelSerializable})
 ```
 
-Options apply to that transaction only. They take precedence over options set
-on ctx with `WithTxOptions` and `WithNamedTxOptions`, which are deprecated. A
-nested `RunInTx` whose options are stricter than the outer transaction's, that
-is read-write inside a read-only transaction or a higher isolation level, does
-not call its callback and returns `dbtx.ErrIncompatibleTxOptions`. A nested call
-without options joins any transaction.
-
-### Deprecated API
-
-| Deprecated | Use instead |
-| --- | --- |
-| `SetID` | `NewNamed` |
-| `WithTxOptions`, `TxOptions`, `WithNamedTxOptions`, `NamedTxOptions` | Options passed to `RunInTx` |
-| `IsTx(ctx)`, `Value(ctx)` | `(*DB).IsTx`, `(*DB).DBTx`, `(*DB).Tx` |
-| `WithValue`, `WithNamedValue` | The ctx passed to the `RunInTx` callback |
-| `ErrNotTransaction` | `ErrOutOfTx` (it is now an alias) |
-
-The package-level `IsTx` and `Value` see transactions started by a `DB` created
-by `New` (any pool) or by `NewNamed(dbtx.ID, ...)`.
+Options apply to that transaction only. A nested `RunInTx` whose options are
+stricter than the outer transaction's, that is read-write inside a read-only
+transaction or a higher isolation level, does not call its callback and returns
+`dbtx.ErrIncompatibleTxOptions`. A nested call without options joins any
+transaction.
 
 ## Query wrappers
 
