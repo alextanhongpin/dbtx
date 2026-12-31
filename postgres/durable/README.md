@@ -464,3 +464,44 @@ The failure-mode tests use them; see
   `durable.lease_contract` catch that early.
 - `Await` polls; there is no `LISTEN/NOTIFY` wakeup yet.
 - The cache table is UNLOGGED: it is emptied by a crash and not replicated.
+
+## Interface
+
+The root package holds only what the feature packages share; it opens no
+database connection. Sentinel meanings are in [Errors](#errors).
+
+- `Err*` sentinels, matched with `errors.Is`. `ErrStaleToken` reports a caller's own fenced write that matched no row; only `lease.CheckFenced` returns it. `[errors.go:ErrStaleToken]`
+- `TxOutcomeError` carries a `TxOutcome` (`TxCommitted`, `TxRolledBack`, `TxUnknown`) next to the wrapped error. `[errors.go:TxOutcomeError]`
+- `Permanent` / `IsPermanent` and `RetryAfter` / `RetryDelay` classify handler errors. `[retry.go:Permanent]`
+- `Backoff`, `ExponentialBackoff`, `DefaultBackoff` and `NextDelay` compute retry delays. `[retry.go:NextDelay]`
+- `Observer`, `ObserverFunc`, `NopObserver`, `SlogObserver`, `Event`, `EventType` and the nil-safe `Observe` report events. `[observer.go:Observer]`
+- `Hooks` and its `Call*` methods are fault-injection points for tests. `[hooks.go:Hooks]`
+
+Child contracts:
+
+- [lease](./lease/README.md): renewable fenced resource leases. `[lease/lease.go:New]`
+- [txlock](./txlock/README.md): transaction-scoped advisory locks. `[txlock/txlock.go:New]`
+- [keys](./keys/README.md): request idempotency. `[keys/keys.go:New]`
+- [jobs](./jobs/README.md): durable executions, client and worker. `[jobs/client.go:NewClient]`
+- [outbox](./outbox/README.md): transactional event publishing and the relay. `[outbox/outbox.go:New]`
+- [inbox](./inbox/README.md): applying incoming messages once. `[inbox/inbox.go:New]`
+- [schedule](./schedule/README.md): cron and interval schedules that submit jobs. `[schedule/schedule.go:New]`
+- [cache](./cache/README.md): typed cache and memoizers. `[cache/cache.go:New]`
+- [durabletest](./durabletest/README.md): test databases, fault driver, gates. `[durabletest/durabletest.go:NewDB]`
+- [repository](./repository/README.md): schema, migrations and generated queries. `[repository/schema.go:Schema]`
+- [internal](./internal/README.md): shared lease runtime and PostgreSQL helpers. `[internal/engine/keeper.go:Keeper]`
+
+## Invariants
+
+- `Permanent(nil)` and `RetryAfter(nil, d)` must stay nil, so callers can wrap a result without checking it; both wrappers must keep `Unwrap`, so classification survives further wrapping. `[retry.go:Permanent]`
+- An explicit `RetryAfter` delay takes precedence over the backoff, and a negative delay becomes 0. `[retry.go:NextDelay]`
+- `Backoff` receives the number of attempts already made, starting at 1. Jitter is added after the cap, so a delay can exceed `maxDelay` by up to 25%. `[retry.go:ExponentialBackoff]`
+- Check `TxOutcomeError.Outcome` before repeating work: `TxCommitted` means the writes are stored even though an error was returned, and `TxUnknown` means they may be. `[errors.go:TxOutcome]`
+- Observers and hooks run synchronously in the goroutine that reaches them, often a worker or heartbeat goroutine of the library. They must be safe for concurrent use, and a slow one delays that work; a slow `BeforeHeartbeat` delays the lease renewal. `[observer.go:Observer]` `[hooks.go:Hooks]`
+- `Observe` skips only a nil interface; a typed nil pointer inside `Observer` is still called. `[observer.go:Observe]`
+- A nil `*Hooks` and nil hook fields must remain valid, because production configurations leave them unset. `[hooks.go:Hooks.CallBeforeComplete]`
+
+## Side Effects
+
+- `SlogObserver` writes one log record per event to its `Logger`, or to `slog.Default()` when nil. Lease losses, failures, blocked or parked streams and inbox gaps log at warn level, the rest at info. `[observer.go:SlogObserver.Observe]`
+- The root package has no other side effects; database effects belong to the child packages above. `[doc.go:durable]`

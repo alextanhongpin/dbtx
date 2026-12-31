@@ -138,3 +138,34 @@ Embed the dashboard in an existing application with `dashboard.New(repo)` (impor
 reader and owns no database resources. Mount it at `/` or use `http.StripPrefix`
 with a trailing-slash mount; place it behind your application's access controls
 when sharing private results. Assets are embedded; no frontend build is needed.
+
+## Interface
+
+- `New(repo Repository) *AB` builds the service; its methods are `Create`, `Load`, `Assign`, `Record`, `Close` and `Results`. Their behaviour is described in [Persistence contracts](#persistence-contracts). `[ab.go:AB]`
+- `Repository` is the storage interface. Its `Assign` also takes the variant, which the service chooses. `[ab.go:Repository]`
+- `Experiment.Validate()` checks the ID and requires two distinct, nonblank variant names. `[ab.go:Experiment.Validate]`
+- `Interpret(results, confidence)` returns an `Interpretation`; see [Interpretation](#interpretation). `[ab.go:Interpret]`
+- `ErrNotExist`, `ErrExists`, `ErrClosed` and `ErrNotAssigned` are the sentinel errors. Match them with `errors.Is`. `[ab.go:ErrNotExist]`
+
+Subdirectories:
+
+- [repository](./repository/README.md): PostgreSQL storage and the schema.
+- [dashboard](./dashboard/README.md): embeddable read-only results page.
+- [cmd](./cmd/README.md): the dashboard server command.
+- [internal](./internal/README.md): shared ID validation.
+
+## Invariants
+
+- The assignment hash must not change while experiments are running. It is SHA-256 over the experiment and subject IDs, each prefixed with its length as 8 big-endian bytes; the lowest bit of the first hash byte selects control (0) or treatment (1). `[ab.go:AB.Assign]`
+- The hash only proposes a variant. Show the variant in the returned `Assignment`, because a stored assignment takes precedence. `[ab.go:AB.Assign]`
+- A custom `Repository` must keep experiments immutable, assignments sticky and conversions idempotent, and must serialize `Close` with `Assign` and `Record`. The service does not check this. `[ab.go:Repository]`
+- `AB` is safe for concurrent use only if its repository is. `[ab.go:AB]`
+- `Interpret` accepts a confidence strictly between 0 and 1, or 0 for 0.95. It rejects negative counts and conversions above subjects. `[ab.go:Interpret]`
+- Check `RelativeLift`, `Lower` and `Upper` for nil before use. `Lower` and `Upper` are nil exactly when the conclusion is `insufficient_data`. `RelativeLift` is nil when the control rate is zero or treatment has no subjects. `[ab.go:Interpret]`
+- `ControlRate`, `TreatmentRate` and `Difference` are not pointers: an arm without subjects has rate 0, so check the counts before showing them. `[ab.go:Interpret]`
+
+## Side Effects
+
+- `Create`, `Assign`, `Record` and `Close` write through the repository; `Load` and `Results` read. The service itself holds no state and starts no goroutines. `[ab.go:AB]`
+- `Assign` makes two repository calls, `Load` and then `Assign`. An unknown experiment fails in `Load`. `[ab.go:AB.Assign]`
+- `Interpret` is a pure calculation with no I/O. `[ab.go:Interpret]`

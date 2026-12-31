@@ -225,6 +225,57 @@ Install each helper using its full module path, for example
 
 There are no `pgxtx`, `buntx`, or `sqlxtx` adapters in this checkout.
 
+## Local interface and invariants
+
+This section and the next three are the contract of the root package, for
+people and agents that change it. Citations are `[file:symbol]`.
+
+Interface:
+
+- `New`, `NewNamed` and the `DB` methods in the [Transactions](#transactions) table, plus `DB.ID` and `DB.Unwrap`. `[dbtx.go:New]` `[dbtx.go:NewNamed]` `[dbtx.go:DB]`
+- `UnitOfWork` and `DBTX`, the interfaces callers depend on. `[dbtx.go:UnitOfWork]` `[dbtx.go:DBTX]`
+- `Tx`, the value stored in the context. `Tx.Tx` returns the wrapped transaction and `Tx.Unwrap` the `*sql.Tx`. `[dbtx.go:Tx]`
+- `ID`, the constant that `DB.ID` returns for a `DB` created by `New`. It is not a lookup key for that `DB`'s transactions. `[context.go:ID]`
+- `IsNamedTx` and `NamedValue`, which look up transactions of a `DB` created by `NewNamed`. They do not see transactions of a `DB` created by `New`. `[context.go:IsNamedTx]` `[context.go:NamedValue]`
+- `Logger`, `NewLogger` and `WithLogger`. `[logger.go:Logger]`
+- `SetDefaults`, which sets 25 open and 25 idle connections, a 1 hour lifetime and a 5 minute idle time. `New` does not call it. `[dbtx.go:SetDefaults]`
+- Errors `ErrOutOfTx`, `ErrRollbackOnly` and `ErrIncompatibleTxOptions`. Match them with `errors.Is`; the last one is wrapped with detail. `[dbtx.go:Tx.checkTxOptions]`
+
+Invariants:
+
+- Only the outermost `RunInTx` begins, commits or rolls back. A joined call must not. `[dbtx.go:DB.RunInTx2]`
+- An error returned by a joined callback marks the transaction rollback-only. `ErrIncompatibleTxOptions` does not: the callback is never called, so if the outer callback ignores that error the outer transaction still commits. Only a successful rollback to a savepoint restores the mark to its value before that savepoint. `[dbtx.go:DB.RunInSubTx2]`
+- Only an error returned by the callback sets the mark. If a joined callback panics and the outer callback recovers the panic, the outer transaction can still commit. `[dbtx.go:DB.RunInTx2]`
+- Savepoint names are unique within a transaction, and a savepoint is released after an error only if the rollback to it succeeded. `[dbtx.go:Tx.nextSavepoint]` `[dbtx.go:rollbackToSavepoint]`
+- Rolling back to and releasing a savepoint ignores cancellation of the context passed to `RunInSubTx`. Cancelling the context of the outermost `RunInTx` still rolls back the whole transaction. `[dbtx.go:rollbackToSavepoint]` `[dbtx.go:DB.RunInTx2]`
+- If several options are passed, the last non-nil one applies. `[dbtx.go:lastTxOptions]`
+- Wrappers are applied in argument order, so the last one is outermost. `[dbtx.go:apply]`
+
+Side effects:
+
+- `RunInTx` holds one pool connection from `BEGIN` until it commits or rolls back. `[dbtx.go:DB.RunInTx2]`
+- `RunInSubTx` sends `SAVEPOINT`, `ROLLBACK TO SAVEPOINT` and `RELEASE SAVEPOINT` through the wrapped transaction. `[dbtx.go:DB.RunInSubTx2]`
+- `Logger` calls the supplied `Log` before each `DBTX` call, with the query arguments, which may hold personal data. Preparing a statement is logged without arguments, and executing the prepared statement is not logged. `[logger.go:Logger.ExecContext]` `[logger.go:Logger.PrepareContext]`
+
+## Subdirectories and system boundaries
+
+- [engine](engine/README.md): database engine setup. Holds the SQLite module.
+- [postgres](postgres/README.md): PostgreSQL modules for experiments, SQL templates, durable work, JSON scanning and error classification.
+- [testing](testing/README.md): Docker-backed PostgreSQL and Redis test helpers.
+- [skills/dbtx-integrate](skills/dbtx-integrate/SKILL.md) and [skills/dbtx-postgres-patterns](skills/dbtx-postgres-patterns/SKILL.md): agent instructions, with no Go code.
+
+## Global invariants
+
+- Each directory with a `go.mod` is its own module with its own dependency versions. Changing a package here does not change what a sibling module builds against until that module's `go.mod` is updated. `[go.mod:module]`
+- `postgres/ab`, `postgres/bandit` and most write calls of `postgres/durable` join a caller's `dbtx` transaction, so pass the callback's context to them. Calls whose effect must be visible at once, such as `keys.Begin` and lease operations, return `ErrTxInContext` inside a transaction. `[postgres/ab/repository/repository.go:New]` `[postgres/bandit/repository/repository.go:New]` `[postgres/durable/keys/keys.go:Keys.Begin]` `[postgres/durable/lease/lease.go:Locker.checkContext]`
+- The local dashboard commands have no authentication. They must stay bound to loopback and keep rejecting other `Host` headers. `[postgres/ab/cmd/ab/loopback.go:loopbackOnly]` `[postgres/bandit/cmd/bandit/loopback.go:loopbackOnly]`
+
+## Global side effects
+
+- Library packages write only to databases the caller passes in. The exceptions open their own: `engine/sqlite`, the `testing` modules, the `ab` and `bandit` commands (from a DSN), and `postgres/durable/durabletest`, which creates and drops databases on the server in `DURABLE_TEST_DSN` or `DATABASE_URL`. The root package creates no tables. `[dbtx.go:New]`
+- `postgres/ab` and `postgres/bandit` use tables in the `dbtx` schema, and `postgres/durable` uses the `durable` schema. The application applies the DDL; only the explicit `bandit init` command and the `durabletest` helpers apply it for you. `[postgres/ab/repository/schema.sql]` `[postgres/bandit/repository/schema.sql]` `[postgres/durable/repository/schema.sql]`
+- The `testing` modules start Docker containers. `[testing/testcontainer/postgres.go:Run]` `[testing/redistest/redistest.go:Run]`
+
 ## Development and verification
 
 ```bash

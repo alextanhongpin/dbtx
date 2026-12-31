@@ -63,6 +63,28 @@ It waits for readiness and sets container expiry as a safety limit. The caller
 owns cleanup after a successful start. This helper starts PostgreSQL with a
 test user/database and local testing credentials; use it for disposable tests.
 
+## Interface
+
+- `Run(image string, expiry time.Duration) (*RunResult, error)`: starts PostgreSQL and waits until `pg_isready` succeeds, for up to 120 seconds. `[postgres.go:Run]`
+- `RunResult`: `DSN` for the `test` database and `Stop`, which force-removes the container and its volumes. `[postgres.go:RunResult]`
+
+## Invariants
+
+- The caller must call `Stop` after a successful `Run`. `[postgres.go:Run]`
+- Set `expiry` longer than the test run. An expired container is killed and auto-removed, and `Stop` then returns an error. `[postgres.go:Run]`
+- After an error, the container may still be running: `Run` does not remove it. If the readiness wait failed, the expiry still applies; if the earlier exec step failed, no expiry has been set. `[postgres.go:Run]`
+- The image is split at its first `:`, and `latest` is used if there is none. Registry hosts with a port and digest references are not parsed correctly. `[postgres.go:Run]`
+- The image must be compatible with the official `postgres` image: it needs the `POSTGRES_*` variables, `postgres` and `pg_isready`. `[postgres.go:Run]`
+- `Run` requires its `postgres -c fsync=off ...` exec to exit with code 1. That exec is a separate process, so the server itself keeps the image's durability settings. `[postgres.go:Run]`
+- Keep the port bound to `127.0.0.1`: the password is fixed and public. `[postgres.go:Run]`
+- Other modules use the version pinned in their own `go.mod`, not this directory, so a change here needs a release and a version update to reach them. `[go.mod:module]`
+
+## Side Effects
+
+- Pulls the image if absent, then starts a Docker container with a random loopback port. `[postgres.go:Run]`
+- Executes `postgres` and `pg_isready` inside the container. `[postgres.go:Run]`
+- Asks Docker to stop the container after `expiry`; errors from that request are ignored. `[postgres.go:Run]`
+
 ## Verify the module
 
 From the repository root:
