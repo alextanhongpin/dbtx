@@ -14,9 +14,11 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, version = EXCLUDED.versi
 
 -- name: ClaimCompute :one
 -- Fails (no row) while another caller holds a live compute lease, or when a
--- fresh value appeared since the caller looked.
-INSERT INTO durable.cache AS c (key, compute_owner, compute_expires_at)
-VALUES (sqlc.arg(key), sqlc.arg(owner)::text, clock_timestamp() + sqlc.arg(ttl_us)::bigint * interval '1 microsecond')
+-- fresh value appeared since the caller looked. A new row starts at a new
+-- version, below this claim's token: the key may have had a tombstone that was
+-- purged, and an older computation must still not be able to store.
+INSERT INTO durable.cache AS c (key, version, compute_owner, compute_expires_at)
+VALUES (sqlc.arg(key), nextval('durable.fencing_seq'), sqlc.arg(owner)::text, clock_timestamp() + sqlc.arg(ttl_us)::bigint * interval '1 microsecond')
 ON CONFLICT (key) DO UPDATE
 SET compute_owner = EXCLUDED.compute_owner, compute_expires_at = EXCLUDED.compute_expires_at
 WHERE (c.compute_owner IS NULL OR c.compute_expires_at <= clock_timestamp())

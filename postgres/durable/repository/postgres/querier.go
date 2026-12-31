@@ -31,7 +31,9 @@ type Querier interface {
 	CacheEntryTTL(ctx context.Context, key string) (int64, error)
 	CancelExecution(ctx context.Context, id uuid.UUID) (string, error)
 	// Fails (no row) while another caller holds a live compute lease, or when a
-	// fresh value appeared since the caller looked.
+	// fresh value appeared since the caller looked. A new row starts at a new
+	// version, below this claim's token: the key may have had a tombstone that was
+	// purged, and an older computation must still not be able to store.
 	ClaimCompute(ctx context.Context, arg ClaimComputeParams) (int64, error)
 	// Candidates are filtered with now() so the partial indexes apply; the grant
 	// re-checks them with clock_timestamp() under the row lock.
