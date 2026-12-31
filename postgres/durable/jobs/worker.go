@@ -205,21 +205,19 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 // RunOnce reaps, claims up to Concurrency executions, runs them, and returns
-// how many ran. Intended for tests and cron-style draining.
+// how many ran. If claiming fails partway, it runs what it had claimed and
+// returns the error too. Intended for tests and cron-style draining.
 func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 	if err := w.reap(ctx); err != nil {
 		return 0, err
 	}
 	jobs, err := w.claim(ctx, w.cfg.Concurrency)
-	if err != nil {
-		return 0, err
-	}
 	var wg sync.WaitGroup
 	for _, e := range jobs {
 		wg.Go(func() { w.process(ctx, ctx, e) })
 	}
 	wg.Wait()
-	return len(jobs), nil
+	return len(jobs), err
 }
 
 type claimed struct {
@@ -229,7 +227,8 @@ type claimed struct {
 }
 
 // claim takes up to limit executions, respecting per-kind concurrency, and
-// rotating the starting kind for fairness.
+// rotating the starting kind for fairness. The caller must run what it
+// returns even with an error: those executions are leased and counted.
 func (w *Worker) claim(ctx context.Context, limit int) ([]claimed, error) {
 	w.mu.Lock()
 	regs := slices.Clone(w.kinds)
@@ -250,11 +249,12 @@ func (w *Worker) claim(ctx context.Context, limit int) ([]claimed, error) {
 		if n <= 0 {
 			continue
 		}
+		// On an error, got still holds the executions already started.
 		got, err := w.claimKind(ctx, reg, n)
+		out = append(out, got...)
 		if err != nil {
 			return out, err
 		}
-		out = append(out, got...)
 		limit -= len(got)
 	}
 	return out, nil

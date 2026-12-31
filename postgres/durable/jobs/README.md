@@ -36,6 +36,7 @@ and [schedule](../schedule/README.md) submit jobs through this package.
 - `RunStep` saves the request before the call and resends the saved request with the same key. Step names must be unique and stable within an execution. `[execution.go:Execution.RunStep]`
 - After an error from `Finalize`, check `TxOutcomeError`: `TxUnknown` means the commit may have succeeded. After success, the handler's own result is ignored. `[execution.go:Execution.Finalize]`
 - A claim is not cancelled by the worker's context, only by `RequestTimeout`, so shutdown does not lose a committed claim. Keep it that way. `[worker.go:Worker.claimKind]`
+- When a claim fails partway, the executions it had already started run anyway, and `RunOnce` returns their number together with the error. The ones granted but not started wait for their lease to expire and lose that attempt. `[worker.go:Worker.claim]` `[worker.go:Worker.claimKind]`
 - A tx-mode step that exceeds `StepTimeout` rolls back and waits for its lease to expire. The attempt is spent, its error is not stored and `EventLeaseLost` is observed. `[worker.go:Worker.processTx]`
 - Shutdown of `Run` hands unfinished work of both modes back without spending an attempt. Cancelling the context of `RunOnce` has no such rule. `[worker.go:Worker.handBack]` `[worker.go:Worker.RunOnce]`
 - Workers reap only kinds they registered, and only after `ReapGrace` (default the larger of `LeaseDuration` and `FinalizeTimeout`). `[worker.go:Worker.reap]`
