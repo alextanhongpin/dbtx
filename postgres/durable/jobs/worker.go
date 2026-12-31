@@ -61,6 +61,9 @@ type KindOptions struct {
 	// Compensate submits an execution of kind Kind+".compensate" in the same
 	// transaction that records a final failure (Q9). Its payload is
 	// {"execution_id", "kind", "payload", "error"}. Register that kind too.
+	// It is submitted once per execution while its key is remembered
+	// (WorkerConfig.KeyRetention): a requeued execution that fails again does
+	// not submit another one.
 	Compensate bool
 }
 
@@ -366,15 +369,26 @@ func (w *Worker) registration(kind string) *registration {
 	return nil
 }
 
+// compensate submits the compensation of a final failure, once per execution
+// while its key is remembered. A requeued execution that fails again usually
+// has another error, so its request differs from the one already submitted:
+// that is not a reason to refuse recording the failure. The savepoint keeps
+// the mismatch from marking the caller's transaction rollback-only.
 func (w *Worker) compensate(txCtx context.Context, id, kind string, payload json.RawMessage, lastErr string) error {
-	_, err := submit(txCtx, w.cfg.DB, w.cfg.Queue, w.cfg.KeyRetention, SubmitRequest{
-		Kind:  kind + ".compensate",
-		Scope: "jobs.compensate",
-		Key:   id,
-		Payload: map[string]any{
-			"execution_id": id, "kind": kind, "payload": payload, "error": lastErr,
-		},
+	err := w.cfg.DB.RunInSubTx(txCtx, func(subCtx context.Context) error {
+		_, err := submit(subCtx, w.cfg.DB, w.cfg.Queue, w.cfg.KeyRetention, SubmitRequest{
+			Kind:  kind + ".compensate",
+			Scope: "jobs.compensate",
+			Key:   id,
+			Payload: map[string]any{
+				"execution_id": id, "kind": kind, "payload": payload, "error": lastErr,
+			},
+		})
+		return err
 	})
+	if errors.Is(err, durable.ErrRequestMismatch) {
+		return nil
+	}
 	return err
 }
 
