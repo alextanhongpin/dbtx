@@ -138,12 +138,12 @@ Ports are assigned dynamically. No local Redis installation is required.
 - `Init` panics if the container cannot start; `Client` and `Addr` panic if `Init` has not succeeded. `[redistest.go:Addr]`
 - Clients from the package-wide container share one Redis with no flush between tests. Use distinct keys, or `New` for isolation. `[redistest.go:Client]`
 - `Merge` applies options in order and skips zero-value fields. `[redistest.go:Options.Merge]`
-- The image is split at its first `:`, and `latest` is used if there is none. Registry hosts with a port and digest references are not parsed correctly. `[redistest.go:Run]`
-- Keep the port bound to `127.0.0.1`: the server has no password. `[redistest.go:Run]`
-- If Redis does not answer in time, `Run` returns an error without removing the container; only the expiry stops it. `[redistest.go:Run]`
+- The image is split at its first `:`, and `latest` is used if there is none. Registry hosts with a port and digest references are not parsed correctly. `[redistest.go:run]`
+- Keep the port bound to `127.0.0.1`: the server has no password. `[redistest.go:run]`
+- If Redis does not answer within a minute, `Run` removes the container and returns an error, because the caller gets no `Stop`. `[redistest.go:run]`
 
 ## Side Effects
 
-- Pulls the image if absent, then starts a Docker container with a random loopback port. `[redistest.go:Run]`
-- Asks Docker to stop the container after the expiry. It is not auto-removed, so a container that expires stays on the host until removed by `Stop` or by hand. `[redistest.go:Run]`
+- Pulls the image if absent, then starts a Docker container with a random loopback port. `[redistest.go:run]`
+- Asks Docker to stop the container after the expiry. It is not auto-removed, so a container that expires stays on the host until removed by `Stop` or by hand. `[redistest.go:run]`
 - `New` and `Client` register `t.Cleanup` functions; a failure to remove the container fails the test. `[redistest.go:New]`

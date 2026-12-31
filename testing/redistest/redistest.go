@@ -2,6 +2,7 @@ package redistest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -132,7 +133,16 @@ type RunResult struct {
 	Stop func() error
 }
 
+// readyTimeout is how long Run waits for Redis to answer.
+const readyTimeout = time.Minute
+
+// Run starts Redis from image and waits until it answers. The caller must call
+// Stop on the result. If Run returns an error, no container is left running.
 func Run(image string, expiry time.Duration) (*RunResult, error) {
+	return run(image, expiry, readyTimeout)
+}
+
+func run(image string, expiry, readyTimeout time.Duration) (*RunResult, error) {
 	pool, err := dockertest.NewPool("")
 	if err != nil {
 		return nil, fmt.Errorf("dockertest: could not construct pool: %w", err)
@@ -165,15 +175,22 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 	_ = resource.Expire(uint(expiry.Seconds())) // Tell docker to kill the container after the specified expiry period.
 
 	addr := resource.GetHostPort("6379/tcp")
+	pool.MaxWait = readyTimeout
 	if err = pool.Retry(func() error {
 		db := redis.NewClient(&redis.Options{
 			Addr: addr,
 		})
+		defer db.Close()
 
 		ctx := context.Background()
 		return db.Ping(ctx).Err()
 	}); err != nil {
-		return nil, fmt.Errorf("dockertest: could not connect to docker: %w", err)
+		err = fmt.Errorf("dockertest: could not connect to docker: %w", err)
+		// The caller gets no Stop function, so remove the container here.
+		if purgeErr := pool.Purge(resource); purgeErr != nil {
+			err = errors.Join(err, fmt.Errorf("dockertest: could not remove container: %w", purgeErr))
+		}
+		return nil, err
 	}
 
 	return &RunResult{
