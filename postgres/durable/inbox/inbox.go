@@ -280,6 +280,8 @@ func (i *Inbox) receiveSequenced(ctx context.Context, m Message, apply ApplyFunc
 
 // drainLocked applies buffered messages that follow last, in order, each in
 // a savepoint. The stream row must be locked by the caller's transaction.
+// Buffered copies of messages up to last are dropped first: a redelivery may
+// have been applied directly while its earlier copy was still buffered.
 //
 // It stops at the first message that fails or is parked and returns it as
 // failed; a failure is counted on the buffered row (parking it at
@@ -287,6 +289,9 @@ func (i *Inbox) receiveSequenced(ctx context.Context, m Message, apply ApplyFunc
 // errors, after which the transaction must not commit.
 func (i *Inbox) drainLocked(ctx context.Context, source, key string, last int64, apply ApplyFunc) (applied int, failed *DrainError, err error) {
 	q := i.q(ctx)
+	if err := q.DeleteBufferedThrough(ctx, postgres.DeleteBufferedThroughParams{Source: source, AggregateKey: key, Seq: last}); err != nil {
+		return 0, nil, err
+	}
 	for {
 		b, err := q.GetBuffered(ctx, postgres.GetBufferedParams{Source: source, AggregateKey: key, Seq: last + 1})
 		if isNoRows(err) {
@@ -487,7 +492,7 @@ func (i *Inbox) SkipGap(ctx context.Context, source, key string, apply ApplyFunc
 		return 0, 0, 0, durable.ErrInvalidArgument
 	}
 	err = i.drainTx(ctx, source, key, func(txCtx context.Context, last int64) (*DrainError, error) {
-		next, err := i.q(txCtx).MinBufferedSeq(txCtx, postgres.MinBufferedSeqParams{Source: source, AggregateKey: key})
+		next, err := i.q(txCtx).MinBufferedSeq(txCtx, postgres.MinBufferedSeqParams{Source: source, AggregateKey: key, AfterSeq: last})
 		if err != nil {
 			return nil, err
 		}

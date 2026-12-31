@@ -58,6 +58,8 @@ type Querier interface {
 	// which PurgeDead's cutoff also uses), served by outbox_events_dead_idx.
 	DeadEvents(ctx context.Context, arg DeadEventsParams) ([]DeadEventsRow, error)
 	DeleteBuffered(ctx context.Context, arg DeleteBufferedParams) error
+	// Removes buffered messages the stream has already passed.
+	DeleteBufferedThrough(ctx context.Context, arg DeleteBufferedThroughParams) error
 	DeleteSchedule(ctx context.Context, name string) error
 	EnsureInboxStream(ctx context.Context, arg EnsureInboxStreamParams) error
 	EnsureStreams(ctx context.Context, topics pg.JSON) error
@@ -102,6 +104,7 @@ type Querier interface {
 	LeaseRenew(ctx context.Context, arg LeaseRenewParams) (bool, error)
 	LinkJobKey(ctx context.Context, arg LinkJobKeyParams) (bool, error)
 	ListFailedExecutions(ctx context.Context, arg ListFailedExecutionsParams) ([]DurableExecution, error)
+	// Buffered messages at or before the stream position are leftovers, not gaps.
 	ListInboxGaps(ctx context.Context, minAgeUs int64) ([]ListInboxGapsRow, error)
 	ListParked(ctx context.Context, arg ListParkedParams) ([]ListParkedRow, error)
 	// Tombstones key (D17) and returns the value it held, and whether that value

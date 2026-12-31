@@ -60,6 +60,23 @@ func (q *Queries) DeleteBuffered(ctx context.Context, arg DeleteBufferedParams) 
 	return err
 }
 
+const deleteBufferedThrough = `-- name: DeleteBufferedThrough :exec
+DELETE FROM durable.inbox_pending
+WHERE source = $1 AND aggregate_key = $2 AND seq <= $3
+`
+
+type DeleteBufferedThroughParams struct {
+	Source       string
+	AggregateKey string
+	Seq          int64
+}
+
+// Removes buffered messages the stream has already passed.
+func (q *Queries) DeleteBufferedThrough(ctx context.Context, arg DeleteBufferedThroughParams) error {
+	_, err := q.db.ExecContext(ctx, deleteBufferedThrough, arg.Source, arg.AggregateKey, arg.Seq)
+	return err
+}
+
 const ensureInboxStream = `-- name: EnsureInboxStream :exec
 INSERT INTO durable.inbox_streams (source, aggregate_key) VALUES ($1, $2)
 ON CONFLICT DO NOTHING
@@ -114,12 +131,13 @@ func (q *Queries) GetBuffered(ctx context.Context, arg GetBufferedParams) (GetBu
 }
 
 const listInboxGaps = `-- name: ListInboxGaps :many
-SELECT s.source, s.aggregate_key, s.last_applied_seq,
-       coalesce((SELECT min(p.seq) FROM durable.inbox_pending p
-                 WHERE p.source = s.source AND p.aggregate_key = s.aggregate_key), 0)::bigint AS next_buffered,
+SELECT s.source, s.aggregate_key, s.last_applied_seq, n.seq::bigint AS next_buffered,
        s.gap_since::timestamptz AS gap_since
 FROM durable.inbox_streams s
-WHERE s.gap_since IS NOT NULL
+CROSS JOIN LATERAL (SELECT min(p.seq) AS seq FROM durable.inbox_pending p
+                    WHERE p.source = s.source AND p.aggregate_key = s.aggregate_key
+                      AND p.seq > s.last_applied_seq) n
+WHERE s.gap_since IS NOT NULL AND n.seq IS NOT NULL
   AND s.gap_since <= clock_timestamp() - $1::bigint * interval '1 microsecond'
 ORDER BY s.gap_since
 `
@@ -132,6 +150,7 @@ type ListInboxGapsRow struct {
 	GapSince       time.Time
 }
 
+// Buffered messages at or before the stream position are leftovers, not gaps.
 func (q *Queries) ListInboxGaps(ctx context.Context, minAgeUs int64) ([]ListInboxGapsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInboxGaps, minAgeUs)
 	if err != nil {
@@ -264,16 +283,17 @@ func (q *Queries) MarkInboxGap(ctx context.Context, arg MarkInboxGapParams) erro
 
 const minBufferedSeq = `-- name: MinBufferedSeq :one
 SELECT coalesce(min(seq), 0)::bigint AS seq FROM durable.inbox_pending
-WHERE source = $1 AND aggregate_key = $2
+WHERE source = $1 AND aggregate_key = $2 AND seq > $3
 `
 
 type MinBufferedSeqParams struct {
 	Source       string
 	AggregateKey string
+	AfterSeq     int64
 }
 
 func (q *Queries) MinBufferedSeq(ctx context.Context, arg MinBufferedSeqParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, minBufferedSeq, arg.Source, arg.AggregateKey)
+	row := q.db.QueryRowContext(ctx, minBufferedSeq, arg.Source, arg.AggregateKey, arg.AfterSeq)
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
