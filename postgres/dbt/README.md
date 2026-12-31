@@ -268,6 +268,33 @@ For fully dynamic queries, use a query builder, or the `sqlc` codegen flow.
 
 `dbt_unit_test.go` covers the compiler and scanner with a fake driver, so it needs no database. `dbt_test.go` runs against a real PostgreSQL container via `dbtest`, including joins, `NULL`/array round-trips, reserved-word columns, column subsets and `sql.ErrNoRows`.
 
+## Interface
+
+The exported functions, methods and errors are listed under [API](#api); tag rules are under [Struct mapping](#struct-mapping) and helpers under [Template helpers](#template-helpers).
+
+- `New` and `NewExec` compile a template to a `*SQL[P, R]`; `Must` panics on a compile error. `[dbt.go:New]`
+- `QueryContext`, `QueryRowContext` and `ExecContext` run the compiled query on any `DB`. `[dbt.go:SQL]`
+- `Args` and `Build` return the arguments without running anything. `[dbt.go:SQL.Build]`
+- [internal](./internal/README.md) holds the struct reflection and the SQL parser wrapper. `[internal/fields.go:FieldsOf]`
+
+## Invariants
+
+- Do not mix `$n` placeholders with `@name` parameters. Numbering of `@name` always starts at `$1`, so an existing `$1` ends up sharing the first named argument. A query with only `$n` placeholders gets no arguments from `Args`. `[params.go:rewriteParams]`
+- Put a space inside `<@ name` when `name` is a column. `<@name` is read as `<` followed by the parameter `@name`. `[params.go:isParamStart]`
+- `P` must be a struct or a pointer to one if the query uses parameters. A nil pointer then returns `ErrNilParams`; without parameters `Args` ignores the value, although `New` still checks the struct fields of `P`. `[dbt.go:SQL.Args]` `[dbt.go:New]`
+- A nil embedded pointer in the parameters is sent as `NULL`. `[internal/fields.go:Field.Get]`
+- `R` may be a struct, a scalar or a pointer to either, but not a pointer to a pointer. `[dbt.go:New]`
+- Result columns must match field aliases (`author_id`, not `author.id`). Hand-written joins must alias their columns that way. `[dbt.go:SQL.scanner]`
+- `QueryRowContext` does not report extra rows, and it discards the error from closing the result set. Errors that PostgreSQL sends after the first row, such as a deferred constraint failing at autocommit, are not returned. Use `QueryContext` where that matters. `[dbt.go:SQL.QueryRowContext]`
+- Helper output must stay quoted by `quoteIdent`, and SQL must pass through `ParseQuery` after parameters are rewritten. `[dbt.go:New]`
+- Templates are trusted code. Values must be passed as parameters, not formatted into the template. `[dbt.go:New]`
+
+## Side Effects
+
+- Compiling fills a process-wide cache of struct metadata and calls the C parser; it does not contact a database. `[dbt.go:New]`
+- Query methods run exactly one statement call on the given `DB`. They never begin, commit or retry a transaction. `[dbt.go:SQL.ExecContext]`
+- `QueryContext` and `QueryRowContext` close their rows before returning; `QueryContext` holds the whole result in memory. `[dbt.go:SQL.QueryContext]`
+
 ## License
 
 MIT

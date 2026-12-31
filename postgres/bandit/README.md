@@ -178,3 +178,47 @@ helper and cover transaction joining, rollback, concurrency, idempotency,
 constraints, complete simulation persistence and ledger/aggregate agreement.
 Docker must be running. Generated sqlc code is checked in; regeneration uses the
 root module's pinned tool. No root-module tests are needed for this isolated module.
+
+## Interface
+
+Usage is shown in [Live application usage](#live-application-usage) and policy rules in
+[Policies and simulations](#policies-and-simulations). This section lists the code contract.
+
+- `New(Config)` returns a `*Bandit` over a `Repository`; a nil repository returns `ErrInvalid`. `[bandit.go:New]`
+- `Bandit` live operations: `CreateExperiment`, `StartRun`, `Select`, `Observe`, `CloseRun`. `[bandit.go:Bandit]`
+- `Bandit` reads: `ListExperiments`, `ListRuns`, `Summary`, `History` (paged, with diagnostics) and `Trajectory` (all decisions, without statistics or scores). `[bandit.go:Bandit.Trajectory]`
+- `Repository` is the storage interface a backend implements. `[bandit.go:Repository]`
+- `Simulate` runs one repetition in memory; `Bandit.SaveSimulation` runs it and then stores it. `[simulation.go:Bandit.SaveSimulation]`
+- `Policies`, `Scenario` and `ValidateScenario` expose the built-in policy names, scenarios and simulation limits. `[simulation.go:ValidateScenario]`
+- `NewPolicy(PolicyConfig)` returns a `Policy`, whose `Choose` picks an arm index and reports per-arm scores. `[policy.go:Policy]`
+- `DecisionRandom(seed, sequence, stream)` returns the deterministic random source for one decision or reward stream. `[policy.go:DecisionRandom]`
+- `CredibleInterval`, `Curve` and `Compare` compute posteriors, per-decision curves and cross-policy bands. `[metrics.go:Compare]`
+- Sentinel errors: `ErrInvalid`, `ErrNotExist`, `ErrClosed`, `ErrConflict`. `[bandit.go:ErrInvalid]`
+- Data types: `Experiment`, `Arm`, `Run`, `Decision`, `Feedback`, `Score`, `ArmStats`, `Summary` and `Page` `[bandit.go:Run]`; `PolicyConfig` and `Choice` `[policy.go:PolicyConfig]`; `Simulation` `[simulation.go:Simulation]`; `Posterior`, `Point`, `Band`, `AggregatePoint`, `Comparison` and `RunData` `[metrics.go:RunData]`.
+
+Subdirectories:
+
+- [cmd](./cmd/README.md): the `bandit` command.
+- [dashboard](./dashboard/README.md): read-only HTTP handler for results.
+- [repository](./repository/README.md): PostgreSQL `Repository`, schema and queries.
+
+## Invariants
+
+- `Version` names the random-source scheme, is hashed into every source, and is stored on each run. The PostgreSQL repository refuses to select on a run with another version, so changing it stops selection on existing live runs. `[policy.go:DecisionRandom]`, `[repository/repository.go:Repository.Select]`
+- Stream 0 is for policy randomness; arm `i` (zero-based) draws rewards from stream `i+1` at sequence 0. Reusing a stream breaks matched comparisons. `[simulation.go:Simulate]`
+- Arm order is significant: it fixes reward streams, probability positions and comparison compatibility. `[simulation.go:Simulate]`, `[metrics.go:Compare]`
+- An experiment needs 2 to 100 arms with distinct keys. Names, reward descriptions, keys and labels must be non-blank valid UTF-8 without NUL. `[bandit.go:Experiment.Validate]`
+- `StartRun` accepts live runs only, and live runs must not set `Probabilities` or `Horizon`. An empty mode means live. `[bandit.go:Bandit.StartRun]`
+- An empty policy name means `thompson`. `Epsilon` must be nil for every policy except `epsilon-greedy`, where nil means 0.1. `[policy.go:PolicyConfig.WithDefaults]`, `[policy.go:PolicyConfig.Validate]`
+- Request keys are non-blank valid UTF-8 without NUL and at most 1024 bytes. `Bandit.Select` checks this before calling the repository. `[bandit.go:Bandit.Select]`
+- `Page` limits are 1 to 200, with 0 replaced by 50. `Bandit` applies the default and check; repositories receive the page as is. `[bandit.go:Page.Validate]`
+- `Choose` requires `0 <= Successes <= Observations <= Selections` for every arm and a non-nil random source. `[policy.go:bernoulliPolicy.Choose]`
+- `ArmStats.Rate`, `Summary.FeedbackRate`, `Point.Rate` and `Point.Regret` are nil when undefined; check before dereferencing. `[bandit.go:ArmStats.Rate]`, `[metrics.go:Curve]`
+- `Curve` does not validate its input: pass the whole ledger from sequence 1, and only arms present in the summary. An unknown arm key is counted as the first arm. `[metrics.go:Curve]`
+- `Compare` accepts only closed simulations with complete ledgers and equal experiment, arms, probabilities, horizon and version. Runs are grouped by policy and epsilon; each group must have the same seed set with no repeated seed. `[metrics.go:Compare]`
+
+## Side Effects
+
+- `Bandit` operations read and write only through the configured `Repository`; see its [side effects](./repository/README.md#side-effects). `[bandit.go:Bandit]`
+- `Simulate` performs no I/O, but reads the clock, generates UUIDs, and holds every decision with a copy of all arm statistics in memory. `[simulation.go:Simulate]`
+- `Choose` advances the random source passed by the caller. `[policy.go:bernoulliPolicy.Choose]`

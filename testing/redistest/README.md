@@ -123,3 +123,27 @@ function before `m.Run()`; calling `os.Exit(m.Run())` would skip that cleanup.
 `Options{Image: "redis:latest", Expiry: 10 * time.Minute}` describes the defaults.
 Pass an options value to `New` or `Init` to pin the image or increase its expiry.
 Ports are assigned dynamically. No local Redis installation is required.
+
+## Interface
+
+- `Init(opts ...Options) func() error`: starts the package-wide container and returns its stop function. `[redistest.go:Init]`
+- `Client(t) *redis.Client` and `Addr() string`: use the package-wide container. `[redistest.go:Client]`
+- `New(t, opts...) *Instance`: starts a separate container, with methods `Client(t)` and `Addr()`. `[redistest.go:New]`
+- `Run(image, expiry) (*RunResult, error)`: starts a container without a `testing.T`. `RunResult` has `Addr` and `Stop`; the caller must call `Stop`. `[redistest.go:Run]`
+- `Options`, `NewOptions()` and `(*Options).Merge(opts...)`: image and expiry. `[redistest.go:Options]`
+
+## Invariants
+
+- Only the first `Init` in a process has an effect. Later calls ignore their options and return a stop function that does nothing. `[redistest.go:Init]`
+- `Init` panics if the container cannot start; `Client` and `Addr` panic if `Init` has not succeeded. `[redistest.go:Addr]`
+- Clients from the package-wide container share one Redis with no flush between tests. Use distinct keys, or `New` for isolation. `[redistest.go:Client]`
+- `Merge` applies options in order and skips zero-value fields. `[redistest.go:Options.Merge]`
+- The image is split at its first `:`, and `latest` is used if there is none. Registry hosts with a port and digest references are not parsed correctly. `[redistest.go:Run]`
+- Keep the port bound to `127.0.0.1`: the server has no password. `[redistest.go:Run]`
+- If Redis does not answer in time, `Run` returns an error without removing the container; only the expiry stops it. `[redistest.go:Run]`
+
+## Side Effects
+
+- Pulls the image if absent, then starts a Docker container with a random loopback port. `[redistest.go:Run]`
+- Asks Docker to stop the container after the expiry. It is not auto-removed, so a container that expires stays on the host until removed by `Stop` or by hand. `[redistest.go:Run]`
+- `New` and `Client` register `t.Cleanup` functions; a failure to remove the container fails the test. `[redistest.go:New]`

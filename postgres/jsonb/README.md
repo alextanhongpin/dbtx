@@ -85,6 +85,32 @@ Malformed JSON or incompatible types return decoding errors. The wrapper holds
 a `*sql.DB`, so its queries do not automatically join a `dbtx` context transaction.
 See [jsonb_test.go](jsonb_test.go) for table setup and aggregate examples.
 
+## Interface
+
+- `New(db *sql.DB) *JSONB`: wraps the pool. `[jsonb.go:New]`
+- `JSONB`: embeds `*sql.DB`, so `ExecContext`, `BeginTx`, `Close` and the other pool methods are available unchanged. `[jsonb.go:JSONB]`
+- `(*JSONB).QueryContext[T](ctx, stmt, args...) ([]T, error)`: one `T` per row; a nil slice when there are no rows. `[jsonb.go:JSONB.QueryContext]`
+- `(*JSONB).QueryRowContext[T](ctx, stmt, args...) (T, error)`: one value, or `sql.ErrNoRows`. `[jsonb.go:JSONB.QueryRowContext]`
+- `JSON[T]`: the `sql.Scanner` used by both methods. It has no exported accessor for the decoded value. `[jsonb.go:JSON.Scan]`
+- Field comparison used for the warnings: [internal](internal/README.md).
+
+## Invariants
+
+- Select exactly one column, of type `json` or `jsonb`. The scanner accepts only `[]byte`: a driver value delivered as a string, such as a `text` column with `lib/pq`, is an error. `[jsonb.go:JSON.Scan]`
+- SQL NULL decodes to the zero value of `T` with no error. Use a pointer or slice `T` if the caller must tell it apart. `[jsonb.go:JSON.Scan]`
+- A missing or extra key never fails a query; it only causes a warning. `[jsonb.go:JSONB.QueryRowContext]`
+- The warning is partial: slice elements and values behind nil pointers are not compared, so `[]Book` and `*Book` produce no key warnings. `[internal/reflect.go:CompareStructAndMap]`
+- In the log, `missing` lists JSON keys absent from the struct, and `extra` lists struct fields absent from the JSON. `[jsonb.go:JSONB.QueryRowContext]`
+- `QueryRowContext` compares keys at most once per (type, statement text) on each `JSONB`. The first call counts even if it fails or returns NULL, and so does an earlier `QueryContext` call with the same type and statement that returned a row. `QueryContext` compares every row and can warn, from the first row only, on every call. `[jsonb.go:JSONB.QueryRowContext]` `[jsonb.go:JSONB.QueryContext]`
+- The record of seen statements is never evicted. Reuse one `JSONB` and pass values as arguments; statement text built per call grows it without limit. `[jsonb.go:JSONB]`
+- Do not copy a `JSONB` after use: it contains a `sync.Map`. `[jsonb.go:JSONB]`
+
+## Side Effects
+
+- Runs the caller's statement on the wrapped pool, including any writes in it. `[jsonb.go:JSONB.QueryContext]`
+- Writes key-mismatch warnings to the default `slog` logger. `[jsonb.go:JSONB.QueryRowContext]`
+- Adds an entry to the in-memory record of seen statements. `[jsonb.go:JSONB.QueryContext]`
+
 ## Run the package tests
 
 Requires Go 1.27+, a C compiler for `-race`, and a running Docker daemon

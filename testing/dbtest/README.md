@@ -98,6 +98,32 @@ Despite the driver option, the container helper starts PostgreSQL; this is not
 a generic MySQL/SQLite container launcher. For schemas using `uuidv7()`, choose
 PostgreSQL 18+.
 
+## Interface
+
+- `Init(opts ...Options) func() error`: starts the package-wide container and returns its stop function. `[dbtest.go:Init]`
+- `DB(t)`, `Tx(t)`, `DSN()`: use the package-wide container. `[dbtest.go:DB]`
+- `New(t, opts...) *Client`: starts a separate container, with methods `DB(t)`, `Tx(t)` and `DSN()`. `[dbtest.go:New]`
+- `Options`, `NewOptions()` and `(*Options).Merge(opts...)`: see [Options](#options). `[dbtest.go:Options]`
+
+## Invariants
+
+- Only the first `Init` in a process has an effect. Later calls ignore their options and return a stop function that does nothing. `[dbtest.go:Init]`
+- `DB`, `Tx` and `DSN` panic if `Init` has not succeeded. `[dbtest.go:DSN]`
+- `Merge` applies options in order and skips zero-value fields, so a zero value cannot override a default. `[dbtest.go:Options.Merge]`
+- Each `Tx` call gets its own transaction; two `Tx` handles do not see each other's changes. All connections of one handle share that transaction, and `BeginTx` on it creates a savepoint. `[dbtest.go:Client.Tx]`
+- A failed statement on a `Tx` handle, such as an expected constraint violation, aborts its transaction, and later queries on that handle fail. Run the statement inside `BeginTx` and roll that back to continue. Cancelling a context during a query ends the whole transaction. `[dbtest.go:Client.Tx]`
+- The test binary must import a driver registered under `Options.Driver`; this package imports none. `[dbtest.go:Client.DB]`
+- `Hook` must commit its schema changes and should close any pool it opens; nothing closes it otherwise. `[dbtest.go:newClient]`
+- If `Hook` returns an error, the container is not stopped; it stays until `Duration` expires. `[dbtest.go:newClient]`
+- This module resolves [testcontainer](../testcontainer/README.md) through the version in `go.mod`, without a `replace`. Edits to that directory do not reach these tests until the version is updated. `[go.mod:require]`
+
+## Side Effects
+
+- Starts and removes Docker containers through testcontainer. The PostgreSQL port is published on `127.0.0.1` only. That binding comes from the [testcontainer](../testcontainer/README.md) version pinned in `go.mod`; v0.0.1 published it on all host interfaces with a fixed password, so do not go back to it. `[dbtest.go:newClient]` `[go.mod:require]`
+- Runs `Hook` against the new database. `[dbtest.go:newClient]`
+- The first `Tx` on a client registers a `txdb:<uuid>` driver in `database/sql` for the life of the process. `[dbtest.go:Client.Tx]`
+- Registers `t.Cleanup` functions that close pools and stop containers made by `New`; failures there fail the test. `[dbtest.go:New]`
+
 ## Run the package tests
 
 Requires Go 1.27+ and a running Docker daemon (`docker info`). From the
