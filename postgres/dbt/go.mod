@@ -15,7 +15,7 @@ require (
 	github.com/DATA-DOG/go-txdb v0.2.1 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/Nvveen/Gotty v0.0.0-20120604004816-cd527374f1e5 // indirect
-	github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.1 // indirect
+	github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231001336-3bb6a589a40b // indirect
 	github.com/alextanhongpin/testdump/pkg/diff v0.0.0-20250703151453-77514452c9aa // indirect
 	github.com/alextanhongpin/testdump/pkg/file v0.0.0-20250703151453-77514452c9aa // indirect
 	github.com/alextanhongpin/testdump/pkg/reviver v0.0.0-20250703151453-77514452c9aa // indirect
@@ -34,11 +34,11 @@ require (
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
-	github.com/moby/sys/user v0.4.0 // indirect
+	github.com/moby/sys/user v0.4.1 // indirect
 	github.com/moby/term v0.5.2 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
-	github.com/opencontainers/runc v1.3.0 // indirect
+	github.com/opencontainers/runc v1.3.6 // indirect
 	github.com/ory/dockertest/v3 v3.12.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/sirupsen/logrus v1.9.3 // indirect
