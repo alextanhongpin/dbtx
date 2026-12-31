@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/DATA-DOG/go-txdb v0.2.1
-	github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231001336-3bb6a589a40b
+	github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231011018-fb9908ef1ea5
 	github.com/alextanhongpin/testdump/sqldump v0.0.0-20250703151453-77514452c9aa
 	github.com/alextanhongpin/testdump/yamldump v0.0.0-20250703151453-77514452c9aa
 	github.com/google/uuid v1.6.0
