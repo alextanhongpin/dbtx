@@ -34,7 +34,7 @@ type RelayConfig struct {
 	PollInterval   time.Duration // default 500ms
 	LeaseDuration  time.Duration // default 30s
 	RequestTimeout time.Duration // default 5s
-	PublishTimeout time.Duration // per Publisher call or Handler transaction; default 10s
+	PublishTimeout time.Duration // per Publisher call or Handler transaction; default 10s, at most half of LeaseDuration
 	// RecordTimeout bounds the writes that record a publish outcome
 	// (published, retry, dead, released). They run even after ctx ends, so
 	// a shutdown does not lose the outcome; default RequestTimeout.
@@ -222,6 +222,7 @@ func (r *Relay) runUnordered(ctx context.Context) (int, error) {
 			return 0, err
 		}
 	}
+	cl := &claim{owner: owner, sent: time.Now()}
 	claimed, err := q.ClaimUnorderedEvents(qctx, postgres.ClaimUnorderedEventsParams{
 		Limits: pg.JSON(r.limits), OwnerID: owner, TtlUs: pg.Micros(r.cfg.LeaseDuration),
 	})
@@ -246,9 +247,13 @@ func (r *Relay) runUnordered(ctx context.Context) (int, error) {
 		events := byTopic[topic]
 		t := r.o.cfg.Topics[topic]
 		if r.cfg.Handler != nil {
-			n, err := r.handleUnordered(ctx, owner, t, events)
+			n, err := r.handleUnordered(ctx, cl, t, events)
 			total += n
 			errs = append(errs, err)
+			continue
+		}
+		if !r.hasTime(cl) {
+			errs = append(errs, r.returnUntried(ctx, owner, events))
 			continue
 		}
 		msgs := make([]Message, len(events))
@@ -302,9 +307,30 @@ func (r *Relay) runUnordered(ctx context.Context) (int, error) {
 	return total, errors.Join(errs...)
 }
 
+// claim is one claim of unordered events. Their lease is not renewed, so they
+// share the time that is left of it.
+type claim struct {
+	owner string
+	sent  time.Time // before the claim was sent
+	used  bool      // a call was started for this claim
+}
+
+// hasTime reports whether another Publisher call or Handler transaction may
+// start: one that takes all of PublishTimeout (at most half the lease) must
+// leave a quarter of the lease to record its outcome and return the events
+// behind it. If the lease ran out first, those events would lose the attempt
+// they spent at the claim, and on the last one be dead without having been
+// tried. The first call always starts, so that every claim makes progress.
+func (r *Relay) hasTime(c *claim) bool {
+	ok := !c.used || time.Since(c.sent)+r.cfg.PublishTimeout <= r.cfg.LeaseDuration*3/4
+	c.used = true
+	return ok
+}
+
 // handleUnordered runs the Handler on each claimed event of one topic, each
 // in its own transaction that also marks the event published.
-func (r *Relay) handleUnordered(ctx context.Context, owner string, t TopicConfig, events []eventRow) (int, error) {
+func (r *Relay) handleUnordered(ctx context.Context, c *claim, t TopicConfig, events []eventRow) (int, error) {
+	owner := c.owner
 	handled := 0
 	var errs []error
 	for i, e := range events {
@@ -313,6 +339,10 @@ func (r *Relay) handleUnordered(ctx context.Context, owner string, t TopicConfig
 			for _, e := range events[i:] {
 				errs = append(errs, r.returnEvent(ctx, owner, e))
 			}
+			break
+		}
+		if !r.hasTime(c) {
+			errs = append(errs, r.returnUntried(ctx, owner, events[i:]))
 			break
 		}
 		err := r.handleEventTx(ctx, owner, e)
@@ -396,6 +426,20 @@ func (r *Relay) returnEvent(ctx context.Context, owner string, e eventRow) error
 		Status: "pending", Delay: engine.Ptr(time.Duration(0)), AttemptDelta: -1,
 	})
 	return err
+}
+
+// returnUntried gives back claimed events the relay has no time for, without
+// spending an attempt. They keep run_at, and with it their place before newer
+// events, so the next claim starts with the oldest of them.
+func (r *Relay) returnUntried(ctx context.Context, owner string, events []eventRow) error {
+	rctx, cancel := r.recordCtx(ctx)
+	defer cancel()
+	var errs []error
+	for _, e := range events {
+		_, err := e.lease(owner).Finish(rctx, r.q(), engine.Finish{Status: "pending", AttemptDelta: -1})
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // ---- ordered streams --------------------------------------------------------
