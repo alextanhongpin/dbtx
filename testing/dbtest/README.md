@@ -119,7 +119,7 @@ PostgreSQL 18+.
 
 ## Side Effects
 
-- Starts and removes Docker containers through testcontainer. The pinned testcontainer v0.0.1 publishes the PostgreSQL port on all host interfaces with a fixed password; the loopback-only binding in [testcontainer](../testcontainer/README.md) applies only after `go.mod` is updated to a release that contains it. `[dbtest.go:newClient]` `[go.mod:require]`
+- Starts and removes Docker containers through testcontainer. The PostgreSQL port is published on `127.0.0.1` only. That binding comes from the [testcontainer](../testcontainer/README.md) version pinned in `go.mod`; v0.0.1 published it on all host interfaces with a fixed password, so do not go back to it. `[dbtest.go:newClient]` `[go.mod:require]`
 - Runs `Hook` against the new database. `[dbtest.go:newClient]`
 - The first `Tx` on a client registers a `txdb:<uuid>` driver in `database/sql` for the life of the process. `[dbtest.go:Client.Tx]`
 - Registers `t.Cleanup` functions that close pools and stop containers made by `New`; failures there fail the test. `[dbtest.go:New]`
