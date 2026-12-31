@@ -45,6 +45,12 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 		// Set AutoRemove to true so that stopped container goes away by itself.
 		config.AutoRemove = true
 		config.RestartPolicy = docker.RestartPolicy{Name: "no"}
+		// Publish on loopback only: dockertest's default publishes every port on
+		// all interfaces, exposing this well-known password to the network.
+		config.PublishAllPorts = false
+		config.PortBindings = map[docker.Port][]docker.PortBinding{
+			"5432/tcp": {{HostIP: "127.0.0.1"}},
+		}
 	})
 	if err != nil {
 		return nil, fmt.Errorf("dockertest: could not start resources: %w", err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	dockertest "github.com/ory/dockertest/v3"
+	"github.com/ory/dockertest/v3/docker"
 	redis "github.com/redis/go-redis/v9"
 )
 
@@ -147,7 +148,17 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 		tag = "latest"
 	}
 
-	resource, err := pool.Run(repo, tag, nil)
+	resource, err := pool.RunWithOptions(&dockertest.RunOptions{
+		Repository: repo,
+		Tag:        tag,
+	}, func(config *docker.HostConfig) {
+		// Publish on loopback only: dockertest's default publishes every port on
+		// all interfaces, exposing an unauthenticated Redis to the network.
+		config.PublishAllPorts = false
+		config.PortBindings = map[docker.Port][]docker.PortBinding{
+			"6379/tcp": {{HostIP: "127.0.0.1"}},
+		}
+	})
 	if err != nil {
 		return nil, fmt.Errorf("dockertest: could not start resource: %w", err)
 	}
