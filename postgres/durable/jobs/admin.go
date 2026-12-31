@@ -37,7 +37,8 @@ func (c *Client) ListFailed(ctx context.Context, f Filter) ([]Job, error) {
 }
 
 // Requeue makes a failed or cancelled execution pending again and grants it
-// as many extra attempts as it originally had (Q2). The attempt history is
+// as many extra attempts as it originally had (Q2), however often it was
+// requeued before. The attempt history is
 // kept in execution_attempts.
 func (c *Client) Requeue(ctx context.Context, id uuid.UUID) error {
 	n, err := postgres.New(c.cfg.DB.DBTx(ctx)).RequeueExecution(ctx, id)

@@ -47,6 +47,7 @@ type DurableExecution struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	FinishedAt      sql.NullTime
+	RequeueAttempts sql.NullInt32
 }
 
 type DurableExecutionAttempt struct {

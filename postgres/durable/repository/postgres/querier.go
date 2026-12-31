@@ -159,7 +159,9 @@ type Querier interface {
 	RenewCompute(ctx context.Context, arg RenewComputeParams) (int64, error)
 	RenewResourceLease(ctx context.Context, arg RenewResourceLeaseParams) (bool, error)
 	RequeueDeadEvent(ctx context.Context, id uuid.UUID) (int64, error)
+	// Grants the original max_attempts again, however often it was requeued (Q2).
 	RequeueExecution(ctx context.Context, id uuid.UUID) (int64, error)
+	// Grants attempts like RequeueExecution.
 	RequeueFailedExecutions(ctx context.Context, arg RequeueFailedExecutionsParams) (int64, error)
 	RequeuePublishedFrom(ctx context.Context, arg RequeuePublishedFromParams) (int64, error)
 	ResumeSchedule(ctx context.Context, arg ResumeScheduleParams) error

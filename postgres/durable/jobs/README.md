@@ -40,7 +40,7 @@ and [schedule](../schedule/README.md) submit jobs through this package.
 - Shutdown of `Run` hands unfinished work of both modes back without spending an attempt. Cancelling the context of `RunOnce` has no such rule. `[worker.go:Worker.handBack]` `[worker.go:Worker.RunOnce]`
 - Workers reap only kinds they registered, and only after `ReapGrace` (default the larger of `LeaseDuration` and `FinalizeTimeout`). `[worker.go:Worker.reap]`
 - Register `Kind+".compensate"` when `Compensate` is set. The compensation key is the execution ID and its payload includes the error. While that key is remembered, another final failure after `Requeue` is recorded but submits no new compensation, whatever its error. `[worker.go:Worker.compensate]`
-- `Requeue` sets `max_attempts` to `attempts + max_attempts`, using the current limit, so the grant grows with each requeue. Archived executions cannot be requeued. `[../repository/queries/jobs.sql:RequeueExecution]`
+- Every `Requeue` grants the number of attempts the execution was submitted with: the first one saves it in `requeue_attempts`, and each sets `max_attempts` to `attempts` plus that number. For an execution requeued before migration 0002, the limit it had at the migration counts as the original. Archived executions cannot be requeued. `[../repository/queries/jobs.sql:RequeueExecution]`
 - `Purge` and `PurgeArchive` keep an execution while its key is remembered; `Archive` does not wait for the key. `[../repository/queries/jobs.sql:PurgeExecutions]`
 
 ## Side Effects

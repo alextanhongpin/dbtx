@@ -109,7 +109,8 @@ stored mode even if a later deploy registers the kind differently.
 ### D9. Schema installation
 
 **Decision.** `repository.Schema` and `repository.Migrations`
-(`migrations/0001_init.sql`). Constructors never run DDL. Statuses are `text`
+(`migrations/0001_init.sql`, a copy of the schema, and one numbered file per
+later table or function change for installed databases). Constructors never run DDL. Statuses are `text`
 with `CHECK` constraints; the schema applies twice without error.
 
 ### D10. Inbox out-of-order messages
@@ -134,7 +135,7 @@ with relay heartbeats would let a slow producer cost the relay its lease.
 | # | Question | Decision |
 | --- | --- | --- |
 | Q1 | Idempotency key after a failure | `keys.Do` stores the response when the error is `durable.Permanent` and the response has a status; any other error (or a panic) releases the key for immediate retry |
-| Q2 | Requeue semantics | Grants as many extra attempts as the execution originally had (`max_attempts = attempts + max_attempts`); history stays in `execution_attempts` |
+| Q2 | Requeue semantics | Grants as many extra attempts as the execution originally had (`max_attempts = attempts + requeue_attempts`, which keeps the original limit); history stays in `execution_attempts` |
 | Q3 | Outbox pointer granularity | Per event by default; `AdvancePerBatch` per topic |
 | Q4 | Unregistered kinds and topics | Rejected: `ErrUnknownKind`, `ErrUnknownTopic`. `jobs.Config.Kinds` and `outbox.Config.Topics` are required |
 | Q5 | Scheduler defaults | Missed runs `MissedLatest`, overlap `OverlapSkip` |

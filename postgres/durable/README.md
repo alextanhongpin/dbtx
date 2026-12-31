@@ -54,8 +54,9 @@ go get github.com/alextanhongpin/dbtx/postgres/durable
 
 Apply [repository/schema.sql](repository/schema.sql) through your migrations.
 It is exported as the string `repository.Schema`, and as
-`repository.Migrations` (an `embed.FS` holding `migrations/0001_init.sql`) for
-migration tools. Everything lives in the PostgreSQL schema `durable`, so it
+`repository.Migrations` (an `embed.FS` holding the numbered files under
+`migrations/`) for migration tools. When you upgrade, apply the migrations
+your database does not have yet before you deploy the new version. Everything lives in the PostgreSQL schema `durable`, so it
 never collides with the `dbtx.*` tables of the removed standalone modules.
 Applying the schema twice is safe. Constructors never run DDL.
 
@@ -420,8 +421,8 @@ work nobody processes.
 All SQL lives in [repository/queries](repository/queries) and is generated
 with sqlc v1.31.1 into `repository/postgres` (checked in; do not edit). After
 changing `schema.sql` or a query, regenerate and copy `schema.sql` over
-`migrations/0001_init.sql`; until the first release there is a single
-migration:
+`migrations/0001_init.sql`. A table or function change also needs a new
+numbered migration for databases that already have the schema:
 
 ```bash
 go tool sqlc generate -f postgres/durable/repository/sqlc.yaml   # from the repository root
