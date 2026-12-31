@@ -30,28 +30,28 @@ func (j *JSONB) QueryContext[T any](ctx context.Context, stmt string, args ...an
 	}
 	defer rows.Close()
 
-	var once bool
+	typ := reflect.TypeFor[T]()
+	var validated bool
 	var result []T
 	for rows.Next() {
 		var res JSON[T]
+		if !validated {
+			// Compare keys for the first row only, once per type and statement.
+			_, validated = j.valid.LoadOrStore(validateKey{
+				typ:  typ,
+				stmt: stmt,
+			}, true)
+		}
+		res.validated = validated
+		validated = true
+
 		err := rows.Scan(&res)
 		if err != nil {
 			return nil, err
 		}
 
-		if !once {
-			once = true
-
-			typ := reflect.TypeFor[T]()
-			_, loaded := j.valid.LoadOrStore(validateKey{
-				typ:  typ,
-				stmt: stmt,
-			}, true)
-			res.validated = loaded
-
-			if res.difference.Different() {
-				slog.WarnContext(ctx, "dbtx/postgres/jsonb: columns mismatch", "missing", res.difference.ExtraInMap, "extra", res.difference.MissingInMap, "type", typ)
-			}
+		if res.difference.Different() {
+			slog.WarnContext(ctx, "dbtx/postgres/jsonb: columns mismatch", "missing", res.difference.ExtraInMap, "extra", res.difference.MissingInMap, "type", typ)
 		}
 
 		result = append(result, res.value)
