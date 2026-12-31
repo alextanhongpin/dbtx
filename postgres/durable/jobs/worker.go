@@ -455,8 +455,7 @@ func (w *Worker) processActivity(attemptCtx, ctx context.Context, c claimed) {
 		}
 	})
 	if e.isFinalized() {
-		w.observe(ctx, durable.EventSucceeded, e, nil)
-		return
+		return // complete has recorded and observed the success
 	}
 	// If the handler outlived its local lease, a success is still offered to
 	// the database, which accepts it only if nobody reclaimed or reaped the
