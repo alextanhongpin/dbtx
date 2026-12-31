@@ -16,6 +16,8 @@ type fake struct {
 	cols []string
 	rows [][]driver.Value
 	args []driver.Value
+
+	closeErr error // returned when the rows are closed
 }
 
 func (f *fake) Connect(context.Context) (driver.Conn, error) { return (*fakeConn)(f), nil }
@@ -46,7 +48,7 @@ type fakeRows struct {
 }
 
 func (r *fakeRows) Columns() []string { return r.f.cols }
-func (r *fakeRows) Close() error      { return nil }
+func (r *fakeRows) Close() error      { return r.f.closeErr }
 func (r *fakeRows) Next(dest []driver.Value) error {
 	if r.i >= len(r.f.rows) {
 		return io.EOF
@@ -123,6 +125,28 @@ func TestQueryRowNoRows(t *testing.T) {
 	_, err := q.QueryRowContext(ctx, open(&fake{cols: []string{"id"}}), byID{})
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("got %v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestQueryRowReturnsCloseError(t *testing.T) {
+	want := errors.New("late error")
+	q := Must(New[byID, user](`select {{ cols }} from users`))
+	got, err := q.QueryRowContext(ctx, open(&fake{
+		cols: []string{"id"}, rows: [][]driver.Value{{int64(1)}}, closeErr: want,
+	}), byID{})
+	if !errors.Is(err, want) || got != (user{}) {
+		t.Fatalf("got %+v, %v, want the zero value and %v", got, err, want)
+	}
+}
+
+func TestPositionalOnlyIsKept(t *testing.T) {
+	q, err := New[any, int64](`select $1::bigint`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, args, err := q.Build(nil)
+	if err != nil || query != "SELECT $1::bigint" || args != nil {
+		t.Fatalf("got %q, %v, %v", query, args, err)
 	}
 }
 

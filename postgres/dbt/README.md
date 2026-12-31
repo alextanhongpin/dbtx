@@ -285,7 +285,7 @@ The exported functions, methods and errors are listed under [API](#api); tag rul
 - A nil embedded pointer in the parameters is sent as `NULL`. `[internal/fields.go:Field.Get]`
 - `R` may be a struct, a scalar or a pointer to either, but not a pointer to a pointer. `[dbt.go:New]`
 - Result columns must match field aliases (`author_id`, not `author.id`). Hand-written joins must alias their columns that way. `[dbt.go:SQL.scanner]`
-- `QueryRowContext` does not report extra rows, and it discards the error from closing the result set. Errors that PostgreSQL sends after the first row, such as a deferred constraint failing at autocommit, are not returned. Use `QueryContext` where that matters. `[dbt.go:SQL.QueryRowContext]`
+- `QueryRowContext` does not report extra rows. It must return the error from closing the result set: that is where errors sent after the first row arrive, such as a deferred constraint failing at autocommit. `[dbt.go:SQL.QueryRowContext]`
 - Helper output must stay quoted by `quoteIdent`, and SQL must pass through `ParseQuery` after parameters are rewritten. `[dbt.go:New]`
 - Templates are trusted code. Values must be passed as parameters, not formatted into the template. `[dbt.go:New]`
 

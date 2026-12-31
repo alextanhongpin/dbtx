@@ -195,7 +195,8 @@ func (s *SQL[P, R]) QueryContext(ctx context.Context, db DB, p P) ([]R, error) {
 }
 
 // QueryRowContext scans the first row, returning sql.ErrNoRows if there is
-// none. Any further rows are ignored.
+// none. Any further rows are ignored, but an error sent after the first row is
+// returned.
 func (s *SQL[P, R]) QueryRowContext(ctx context.Context, db DB, p P) (R, error) {
 	var zero R
 	args, err := s.Args(p)
@@ -218,7 +219,16 @@ func (s *SQL[P, R]) QueryRowContext(ctx context.Context, db DB, p P) (R, error) 
 		}
 		return zero, sql.ErrNoRows
 	}
-	return scan()
+	v, err := scan()
+	if err != nil {
+		return zero, err
+	}
+	// Close reads the rest of the result, so it reports errors sent after the
+	// first row, such as a deferred constraint failing at autocommit.
+	if err := rows.Close(); err != nil {
+		return zero, err
+	}
+	return v, nil
 }
 
 // ExecContext runs a statement that doesn't return rows.

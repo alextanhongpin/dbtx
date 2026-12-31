@@ -469,3 +469,26 @@ func (r *Repository) CreateUserBook(ctx context.Context, userID, bookID uuid.UUI
 func (r *Repository) ListUserBook(ctx context.Context) ([]UserBookAggregate, error) {
 	return listUserBooks.QueryContext(ctx, r.db, nil)
 }
+
+func TestQueryRowDeferredConstraint(t *testing.T) {
+	db := dbtest.DB(t)
+	if _, err := db.ExecContext(t.Context(), `
+		create table deferred_children (
+			parent_id uuid not null references users(id) deferrable initially deferred
+		)`); err != nil {
+		t.Fatal(err)
+	}
+
+	type child struct {
+		ParentID uuid.UUID `db:"parent_id"`
+	}
+	insert := dbt.Must(dbt.New[child, child](`insert into deferred_children {{ vals }} returning {{ cols }}`))
+
+	// PostgreSQL returns the row, then checks the constraint when the statement
+	// commits.
+	_, err := insert.QueryRowContext(t.Context(), db, child{ParentID: uuid.New()})
+	var pqErr *pq.Error
+	if !errors.As(err, &pqErr) || pqErr.Code != "23503" {
+		t.Fatalf("got %v, want a foreign key violation", err)
+	}
+}
