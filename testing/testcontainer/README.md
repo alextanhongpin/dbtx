@@ -65,24 +65,24 @@ test user/database and local testing credentials; use it for disposable tests.
 
 ## Interface
 
-- `Run(image string, expiry time.Duration) (*RunResult, error)`: starts PostgreSQL and waits until `pg_isready` succeeds, for up to 120 seconds. `[postgres.go:Run]`
+- `Run(image string, expiry time.Duration) (*RunResult, error)`: starts PostgreSQL and waits until `pg_isready` succeeds, for up to 120 seconds. It returns early if the container exits. `[postgres.go:Run]`
 - `RunResult`: `DSN` for the `test` database and `Stop`, which force-removes the container and its volumes. `[postgres.go:RunResult]`
 
 ## Invariants
 
 - The caller must call `Stop` after a successful `Run`. `[postgres.go:Run]`
 - Set `expiry` longer than the test run. An expired container is killed and auto-removed, and `Stop` then returns an error. `[postgres.go:Run]`
-- After an error, the container may still be running: `Run` does not remove it. If the readiness wait failed, the expiry still applies; if the earlier exec step failed, no expiry has been set. `[postgres.go:Run]`
+- After an error, no container may be left running, because the caller gets no `Stop`. `Run` removes a container that is not ready in time, and reports it if that fails. Docker removes one that fails to start or exits, because `AutoRemove` is set. `[postgres.go:Run]`
 - The image is split at its first `:`, and `latest` is used if there is none. Registry hosts with a port and digest references are not parsed correctly. `[postgres.go:Run]`
 - The image must be compatible with the official `postgres` image: it needs the `POSTGRES_*` variables, `postgres` and `pg_isready`. `[postgres.go:Run]`
-- `Run` requires its `postgres -c fsync=off ...` exec to exit with code 1. That exec is a separate process, so the server itself keeps the image's durability settings. `[postgres.go:Run]`
+- The server runs with `fsync`, `synchronous_commit` and `full_page_writes` off, passed as the container command. A crash can corrupt its data, so use it only for disposable tests. `[postgres.go:Run]`
 - Keep the port bound to `127.0.0.1`: the password is fixed and public. `[postgres.go:Run]`
 - Other modules use the version pinned in their own `go.mod`, not this directory, so a change here needs a release and a version update to reach them. `[go.mod:module]`
 
 ## Side Effects
 
 - Pulls the image if absent, then starts a Docker container with a random loopback port. `[postgres.go:Run]`
-- Executes `postgres` and `pg_isready` inside the container. `[postgres.go:Run]`
+- Executes `pg_isready` inside the container. `[postgres.go:Run]`
 - Asks Docker to stop the container after `expiry`; errors from that request are ignored. `[postgres.go:Run]`
 
 ## Verify the module
@@ -91,9 +91,9 @@ From the repository root:
 
 ```bash
 cd testing/testcontainer
-go test ./...
+go test -race -count=1 ./...
 go vet ./...
 ```
 
-There are currently no module test files, so these checks only compile/analyze
-code. The complete example above exercises Docker startup and connectivity.
+The tests need a running Docker daemon and use `postgres:19beta3-alpine3.24`.
+They cover the server settings, the loopback binding and container removal.

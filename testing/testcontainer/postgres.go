@@ -15,7 +15,17 @@ type RunResult struct {
 	Stop func() error
 }
 
+// readyTimeout is how long Run waits for PostgreSQL to accept connections.
+const readyTimeout = 120 * time.Second
+
+// Run starts PostgreSQL from image and waits until it accepts connections. The
+// caller must call Stop on the result. If Run returns an error, no
+// container is left running.
 func Run(image string, expiry time.Duration) (*RunResult, error) {
+	return run(image, expiry, readyTimeout)
+}
+
+func run(image string, expiry, readyTimeout time.Duration) (*RunResult, error) {
 	pool, err := dockertest.NewPool("")
 	if err != nil {
 		return nil, fmt.Errorf("dockertest: could not construct pool: %w", err)
@@ -41,6 +51,17 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 			"POSTGRES_DB=test",
 			"listen_addresses = '*'",
 		},
+		// https://www.postgresql.org/docs/current/non-durability.html
+		Cmd: []string{"postgres",
+			// No need to flush data to disk.
+			"-c", "fsync=off",
+
+			// No need to force WAL writes to disk on every commit.
+			"-c", "synchronous_commit=off",
+
+			// No need to guard against partial page writes.
+			"-c", "full_page_writes=off",
+		},
 	}, func(config *docker.HostConfig) {
 		// Set AutoRemove to true so that stopped container goes away by itself.
 		config.AutoRemove = true
@@ -56,24 +77,6 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 		return nil, fmt.Errorf("dockertest: could not start resources: %w", err)
 	}
 
-	// https://www.postgresql.org/docs/current/non-durability.html
-	code, err := resource.Exec([]string{"postgres",
-		// No need to flush data to disk.
-		"-c", "fsync=off",
-
-		// No need to force WAL writes to disk on every commit.
-		"-c", "synchronous_commit=off",
-
-		// No need to guard against partial page writes.
-		"-c", "full_page_writes=off",
-	}, dockertest.ExecOptions{})
-	if err != nil {
-		return nil, err
-	}
-	if code != 1 {
-		return nil, fmt.Errorf("dockertest: exec code is not 1")
-	}
-
 	hostAndPort := resource.GetHostPort("5432/tcp")
 	dsn := fmt.Sprintf("postgres://test:123456@%s/test?sslmode=disable", hostAndPort)
 
@@ -81,10 +84,16 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 
 	// Exponential backoff-retry, because the application in the container might
 	// not be ready to accept connections yet.
-	pool.MaxWait = 120 * time.Second
+	pool.MaxWait = readyTimeout
+	var exited error
 	if err := pool.Retry(func() error {
 		exitCode, err := resource.Exec([]string{"pg_isready", "-h", "localhost", "-p", "5432", "-U", "test", "-d", "test"}, dockertest.ExecOptions{})
 		if err != nil {
+			if !isRunning(pool, resource.Container.ID) {
+				// It is not restarted, and AutoRemove removes it, so stop retrying.
+				exited = fmt.Errorf("dockertest: container exited during startup: %w", err)
+				return nil
+			}
 			return err
 		}
 
@@ -99,7 +108,15 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 			return errors.New("dockertest: unknown exit code")
 		}
 	}); err != nil {
-		return nil, fmt.Errorf("dockertest: could not connect to docker: %s", err)
+		err = fmt.Errorf("dockertest: could not connect to docker: %w", err)
+		// The caller gets no Stop function, so remove the container here.
+		if purgeErr := pool.Purge(resource); purgeErr != nil {
+			err = errors.Join(err, fmt.Errorf("dockertest: could not remove container: %w", purgeErr))
+		}
+		return nil, err
+	}
+	if exited != nil {
+		return nil, exited
 	}
 
 	return &RunResult{
@@ -108,4 +125,14 @@ func Run(image string, expiry time.Duration) (*RunResult, error) {
 			return pool.Purge(resource)
 		},
 	}, nil
+}
+
+// isRunning reports false only if the container is known to have stopped.
+func isRunning(pool *dockertest.Pool, id string) bool {
+	c, err := pool.Client.InspectContainer(id)
+	if err != nil {
+		var notFound *docker.NoSuchContainer
+		return !errors.As(err, &notFound)
+	}
+	return c.State.Running
 }
