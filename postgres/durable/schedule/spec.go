@@ -17,7 +17,8 @@ type Spec interface {
 // day-of-week; ranges, lists and steps; day-of-week 0-7 with 0 and 7 Sunday),
 // the descriptors @hourly, @daily, @midnight, @weekly, @monthly, @yearly and
 // @annually, or "@every <duration>" (e.g. "@every 15m"). Cron ticks are
-// computed in loc.
+// computed in loc. A tick whose wall time does not exist because the clocks went
+// forward is skipped, and one whose wall time occurs twice fires both times.
 func Parse(spec string, loc *time.Location) (Spec, error) {
 	spec = strings.TrimSpace(spec)
 	if loc == nil {
@@ -127,18 +128,40 @@ func (c *cron) dayMatches(t time.Time) bool {
 	return dom || dow // classic cron: either restricted field may match
 }
 
+// startOfDay returns the first minute after t that falls on the given date, or
+// on the next date that exists. t must be on an earlier date. time.Date alone is
+// not enough when the clocks change around midnight: it can return a time on the
+// previous day, which Next would never get past, or the second of two midnights.
+func (c *cron) startOfDay(t time.Time, year int, month time.Month, day int) time.Time {
+	want := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	next := time.Date(year, month, day, 0, 0, 0, 0, c.loc)
+	if dayBefore := next.Add(-24 * time.Hour); dayBefore.After(t) {
+		t = dayBefore
+	}
+	_, before := t.Zone()
+	if _, after := next.Zone(); before == after && next.After(t) {
+		t = next // no clock change so far, so nothing to search
+	}
+	for {
+		y, m, d := t.Date()
+		if !time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Before(want) {
+			return t
+		}
+		t = t.Add(time.Minute)
+	}
+}
+
 func (c *cron) Next(t time.Time) time.Time {
 	t = t.In(c.loc).Truncate(time.Minute).Add(time.Minute)
 	limit := t.AddDate(5, 0, 0)
 	for t.Before(limit) {
 		switch {
 		case c.month&(1<<int(t.Month())) == 0:
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, c.loc)
+			t = c.startOfDay(t, t.Year(), t.Month()+1, 1)
 		case !c.dayMatches(t):
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, c.loc)
-		case c.hour&(1<<t.Hour()) == 0:
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, c.loc)
-		case c.minute&(1<<t.Minute()) == 0:
+			t = c.startOfDay(t, t.Year(), t.Month(), t.Day()+1)
+		case c.hour&(1<<t.Hour()) == 0, c.minute&(1<<t.Minute()) == 0:
+			// Minute by minute, because the clocks can change inside an hour.
 			t = t.Add(time.Minute)
 		default:
 			return t
