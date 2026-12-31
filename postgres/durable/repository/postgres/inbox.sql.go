@@ -130,6 +130,24 @@ func (q *Queries) GetBuffered(ctx context.Context, arg GetBufferedParams) (GetBu
 	return i, err
 }
 
+const getMessageExecution = `-- name: GetMessageExecution :one
+SELECT execution_id FROM durable.inbox_messages
+WHERE source = $1 AND message_id = $2 AND execution_id IS NOT NULL
+`
+
+type GetMessageExecutionParams struct {
+	Source    string
+	MessageID string
+}
+
+// The job Enqueue created for a message, while its dedup record exists.
+func (q *Queries) GetMessageExecution(ctx context.Context, arg GetMessageExecutionParams) (sql.Null[uuid.UUID], error) {
+	row := q.db.QueryRowContext(ctx, getMessageExecution, arg.Source, arg.MessageID)
+	var execution_id sql.Null[uuid.UUID]
+	err := row.Scan(&execution_id)
+	return execution_id, err
+}
+
 const listInboxGaps = `-- name: ListInboxGaps :many
 SELECT s.source, s.aggregate_key, s.last_applied_seq, n.seq::bigint AS next_buffered,
        s.gap_since::timestamptz AS gap_since

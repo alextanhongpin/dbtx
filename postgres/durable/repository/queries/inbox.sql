@@ -52,6 +52,11 @@ WHERE source = sqlc.arg(source) AND aggregate_key = sqlc.arg(aggregate_key);
 UPDATE durable.inbox_messages SET execution_id = sqlc.arg(execution_id)::uuid
 WHERE source = sqlc.arg(source) AND message_id = sqlc.arg(message_id);
 
+-- name: GetMessageExecution :one
+-- The job Enqueue created for a message, while its dedup record exists.
+SELECT execution_id FROM durable.inbox_messages
+WHERE source = sqlc.arg(source) AND message_id = sqlc.arg(message_id) AND execution_id IS NOT NULL;
+
 -- name: ListInboxGaps :many
 -- Buffered messages at or before the stream position are leftovers, not gaps.
 SELECT s.source, s.aggregate_key, s.last_applied_seq, n.seq::bigint AS next_buffered,

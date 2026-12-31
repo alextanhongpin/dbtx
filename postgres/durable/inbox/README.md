@@ -37,7 +37,9 @@ expects.
 - A redelivery of seq `last+1` that is still buffered (its drain failed, or it is parked) is applied directly by `Receive`, and its buffered copy is removed in the same transaction. Buffered rows at or before the stream position are never applied: `Gaps` and `SkipGap` ignore them, and every drain deletes them. `[inbox.go:Inbox.drainLocked]` `[../repository/queries/inbox.sql:DeleteBufferedThrough]`
 - `Discard` accepts only seq `last+1`. `SkipGap` rejects a stream whose next message is already buffered. `[inbox.go:Inbox.Discard]` `[inbox.go:Inbox.SkipGap]`
 - `Config.Jobs` must use a `dbtx.DB` that joins the same transaction as `Config.DB`, or the record and the job do not commit together. `[inbox.go:Inbox.Enqueue]`
-- `Enqueue` overwrites the request's `Scope` and `Key` with `inbox` and `Source:MessageID`; the message payload is used only when `req.Payload` is nil. `[inbox.go:Inbox.Enqueue]`
+- `Enqueue` overwrites the request's `Scope` with `inbox` and its `Key`; the message payload is used only when `req.Payload` is nil. `[inbox.go:Inbox.Enqueue]`
+- The job key is `Source:MessageID`, or `:len(Source):Source:MessageID` (length in bytes) when `Source` contains a colon. The key counts towards `jobs.Config.MaxKeyLength`. Do not change the format of sources without a colon: stored keys use it. `[inbox.go:jobKey]`
+- Earlier versions stored every key as `Source:MessageID`. For a source with a colon, `Job` finds such a job through the message's dedup record, so only until `PurgeMessages` deletes it. Until those old keys expire (`jobs.Config.KeyRetention`), a message of a source without a colon can still meet one of them. `[inbox.go:Inbox.Job]` `[../repository/queries/inbox.sql:GetMessageExecution]`
 - Keep dedup records longer than the source may redeliver. Stream positions and buffered messages are never purged. `[inbox.go:Inbox.PurgeMessages]`
 
 ## Side Effects

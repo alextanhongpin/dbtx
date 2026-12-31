@@ -16,7 +16,7 @@
 // Receive never retries: if apply fails, nothing is recorded and the error
 // is returned, so the broker redelivers and owns attempts, backoff and its
 // own dead-letter queue. For retries owned by the database, use Enqueue: the
-// message becomes a job (scope "inbox", key Source:MessageID) and gets the
+// message becomes a job (scope "inbox", see Enqueue for its key) and gets the
 // jobs package's attempts, backoff, failed state, jobs.Client.ListFailed and
 // jobs.Client.Requeue. Inbox.Job finds the job for a message.
 //
@@ -37,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"uuid"
 
@@ -398,10 +399,27 @@ func (i *Inbox) receiveVersioned(ctx context.Context, m Message, apply ApplyFunc
 	})
 }
 
+const jobScope = "inbox"
+
+// jobKey is the job key of a message. Up to the first colon, Source:MessageID
+// is the source, unless the source itself contains one: ("a:b", "c") and
+// ("a", "b:c") would share a key. Such a source is written with its length,
+// after a colon that no other key starts with. Keys of sources without a
+// colon keep the format that installed databases already hold.
+func jobKey(source, messageID string) string {
+	key := source + ":" + messageID
+	if strings.Contains(source, ":") {
+		key = fmt.Sprintf(":%d:%s", len(source), key)
+	}
+	return key
+}
+
 // Enqueue is store-and-forward: it records msg (Dedup) and submits a job for
 // it in one transaction, so the broker can be acknowledged immediately and
-// slow work runs with the job's retries. The job key is Source:MessageID in
-// scope "inbox". It returns the job ID (zero for a duplicate).
+// slow work runs with the job's retries. It returns the job ID (zero for a
+// duplicate). The job's scope is "inbox" and its key is Source:MessageID, or
+// :len(Source):Source:MessageID when Source contains a colon, so that no two
+// messages share a key. Job finds it from the message.
 func (i *Inbox) Enqueue(ctx context.Context, msg Message, req jobs.SubmitRequest) (Result, uuid.UUID, error) {
 	if i.cfg.Jobs == nil {
 		return "", uuid.UUID{}, fmt.Errorf("%w: Config.Jobs is required for Enqueue", durable.ErrInvalidConfig)
@@ -425,7 +443,7 @@ func (i *Inbox) Enqueue(ctx context.Context, msg Message, req jobs.SubmitRequest
 		if req.Payload == nil {
 			req.Payload = msg.Payload
 		}
-		req.Scope, req.Key = "inbox", msg.Source+":"+msg.MessageID
+		req.Scope, req.Key = jobScope, jobKey(msg.Source, msg.MessageID)
 		s, err := i.cfg.Jobs.Submit(txCtx, req)
 		if err != nil {
 			return err
@@ -604,14 +622,27 @@ func (i *Inbox) Discard(ctx context.Context, source, key string, seq int64, appl
 	return n, err
 }
 
-// Job returns the job Enqueue created for a message (scope "inbox", key
-// Source:MessageID). Use the jobs.Client for its retries and dead letters:
-// ListFailed, Requeue, RequeueFailed. It needs Config.Jobs.
+// Job returns the job Enqueue created for a message. Use the jobs.Client for
+// its retries and dead letters: ListFailed, Requeue, RequeueFailed. It needs
+// Config.Jobs.
 func (i *Inbox) Job(ctx context.Context, source, messageID string) (jobs.Job, error) {
 	if i.cfg.Jobs == nil {
 		return jobs.Job{}, fmt.Errorf("%w: Config.Jobs is required for Job", durable.ErrInvalidConfig)
 	}
-	return i.cfg.Jobs.GetByKey(ctx, "inbox", source+":"+messageID)
+	j, err := i.cfg.Jobs.GetByKey(ctx, jobScope, jobKey(source, messageID))
+	if !errors.Is(err, durable.ErrNotFound) || !strings.Contains(source, ":") {
+		return j, err
+	}
+	// Earlier versions stored such a source under an ambiguous key, so use
+	// the job ID in the message's own dedup record.
+	id, err := i.q(ctx).GetMessageExecution(ctx, postgres.GetMessageExecutionParams{Source: source, MessageID: messageID})
+	if isNoRows(err) {
+		return jobs.Job{}, durable.ErrNotFound
+	}
+	if err != nil {
+		return jobs.Job{}, err
+	}
+	return i.cfg.Jobs.Get(ctx, id.V)
 }
 
 // PurgeMessages deletes up to limit dedup records of source received before

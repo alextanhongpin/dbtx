@@ -609,7 +609,8 @@ res, jobID, err := in.Enqueue(ctx, msg, jobs.SubmitRequest{Kind: "payment.captur
 
 With `Enqueue`, register a handler for the kind on a `jobs.Worker`; the job's
 payload is the message payload and its key is `Source:MessageID` in scope
-`"inbox"`.
+`"inbox"` (a `Source` that contains a colon gets a length prefix; use
+`Inbox.Job` to find the job of a message).
 
 | `inbox` (old) | `durable/inbox` |
 | --- | --- |

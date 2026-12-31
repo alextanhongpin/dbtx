@@ -6,6 +6,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/alextanhongpin/dbtx/postgres/durable/internal/pg"
@@ -89,6 +90,8 @@ type Querier interface {
 	GetExecution(ctx context.Context, id uuid.UUID) (DurableExecution, error)
 	GetExecutionByKey(ctx context.Context, arg GetExecutionByKeyParams) (DurableExecution, error)
 	GetJobKey(ctx context.Context, arg GetJobKeyParams) (GetJobKeyRow, error)
+	// The job Enqueue created for a message, while its dedup record exists.
+	GetMessageExecution(ctx context.Context, arg GetMessageExecutionParams) (sql.Null[uuid.UUID], error)
 	GetStep(ctx context.Context, arg GetStepParams) (GetStepRow, error)
 	GetStream(ctx context.Context, arg GetStreamParams) (GetStreamRow, error)
 	GetStreamHead(ctx context.Context, arg GetStreamHeadParams) (GetStreamHeadRow, error)
