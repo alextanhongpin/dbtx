@@ -417,7 +417,10 @@ CREATE TABLE IF NOT EXISTS durable.executions (
     output           jsonb,
     created_at       timestamptz NOT NULL DEFAULT now(),
     updated_at       timestamptz NOT NULL DEFAULT now(),
-    finished_at      timestamptz
+    finished_at      timestamptz,
+    -- max_attempts before the first requeue, which is what every requeue
+    -- grants again; NULL until then. Added by migration 0002.
+    requeue_attempts integer
 );
 -- Serves ClaimExecutions (queue = $1 AND kind = $2 ORDER BY run_at, id), so a
 -- claim reads only the rows it returns instead of scanning and sorting every

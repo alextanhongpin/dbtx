@@ -22,7 +22,7 @@ WITH picked AS (
     LIMIT $2::integer FOR UPDATE SKIP LOCKED),
 moved AS (
     DELETE FROM durable.executions e USING picked WHERE e.id = picked.id
-    RETURNING e.id, e.queue, e.kind, e.scope, e.key, e.payload, e.payload_version, e.mode, e.status, e.attempts, e.max_attempts, e.run_at, e.owner_id, e.token, e.lease_expires_at, e.cancel_requested, e.checkpoint_name, e.checkpoint_data, e.last_error, e.output, e.created_at, e.updated_at, e.finished_at)
+    RETURNING e.id, e.queue, e.kind, e.scope, e.key, e.payload, e.payload_version, e.mode, e.status, e.attempts, e.max_attempts, e.run_at, e.owner_id, e.token, e.lease_expires_at, e.cancel_requested, e.checkpoint_name, e.checkpoint_data, e.last_error, e.output, e.created_at, e.updated_at, e.finished_at, e.requeue_attempts)
 INSERT INTO durable.executions_archive (id, queue, kind, scope, key, payload, payload_version,
     mode, status, attempts, max_attempts, run_at, token, checkpoint_name, checkpoint_data,
     last_error, output, created_at, updated_at, finished_at, attempt_log)
@@ -340,7 +340,7 @@ func (q *Queries) GetArchivedExecutionByKey(ctx context.Context, arg GetArchived
 }
 
 const getExecution = `-- name: GetExecution :one
-SELECT id, queue, kind, scope, key, payload, payload_version, mode, status, attempts, max_attempts, run_at, owner_id, token, lease_expires_at, cancel_requested, checkpoint_name, checkpoint_data, last_error, output, created_at, updated_at, finished_at FROM durable.executions WHERE id = $1
+SELECT id, queue, kind, scope, key, payload, payload_version, mode, status, attempts, max_attempts, run_at, owner_id, token, lease_expires_at, cancel_requested, checkpoint_name, checkpoint_data, last_error, output, created_at, updated_at, finished_at, requeue_attempts FROM durable.executions WHERE id = $1
 `
 
 func (q *Queries) GetExecution(ctx context.Context, id uuid.UUID) (DurableExecution, error) {
@@ -370,12 +370,13 @@ func (q *Queries) GetExecution(ctx context.Context, id uuid.UUID) (DurableExecut
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.RequeueAttempts,
 	)
 	return i, err
 }
 
 const getExecutionByKey = `-- name: GetExecutionByKey :one
-SELECT e.id, e.queue, e.kind, e.scope, e.key, e.payload, e.payload_version, e.mode, e.status, e.attempts, e.max_attempts, e.run_at, e.owner_id, e.token, e.lease_expires_at, e.cancel_requested, e.checkpoint_name, e.checkpoint_data, e.last_error, e.output, e.created_at, e.updated_at, e.finished_at FROM durable.executions e
+SELECT e.id, e.queue, e.kind, e.scope, e.key, e.payload, e.payload_version, e.mode, e.status, e.attempts, e.max_attempts, e.run_at, e.owner_id, e.token, e.lease_expires_at, e.cancel_requested, e.checkpoint_name, e.checkpoint_data, e.last_error, e.output, e.created_at, e.updated_at, e.finished_at, e.requeue_attempts FROM durable.executions e
 JOIN durable.idempotency_keys k ON k.execution_id = e.id
 WHERE k.scope = $1 AND k.key = $2 AND k.status = 'linked'
 `
@@ -412,6 +413,7 @@ func (q *Queries) GetExecutionByKey(ctx context.Context, arg GetExecutionByKeyPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.RequeueAttempts,
 	)
 	return i, err
 }
@@ -561,7 +563,7 @@ func (q *Queries) LinkJobKey(ctx context.Context, arg LinkJobKeyParams) (bool, e
 }
 
 const listFailedExecutions = `-- name: ListFailedExecutions :many
-SELECT id, queue, kind, scope, key, payload, payload_version, mode, status, attempts, max_attempts, run_at, owner_id, token, lease_expires_at, cancel_requested, checkpoint_name, checkpoint_data, last_error, output, created_at, updated_at, finished_at FROM durable.executions
+SELECT id, queue, kind, scope, key, payload, payload_version, mode, status, attempts, max_attempts, run_at, owner_id, token, lease_expires_at, cancel_requested, checkpoint_name, checkpoint_data, last_error, output, created_at, updated_at, finished_at, requeue_attempts FROM durable.executions
 WHERE status = 'failed'
   AND ($1::text = '' OR kind = $1::text)
   AND ($2::text = '' OR strpos(coalesce(last_error, ''), $2::text) > 0)
@@ -614,6 +616,7 @@ func (q *Queries) ListFailedExecutions(ctx context.Context, arg ListFailedExecut
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.RequeueAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -708,11 +711,13 @@ func (q *Queries) PurgeExecutions(ctx context.Context, arg PurgeExecutionsParams
 
 const requeueExecution = `-- name: RequeueExecution :execrows
 UPDATE durable.executions
-SET status = 'pending', max_attempts = attempts + max_attempts, run_at = clock_timestamp(),
+SET status = 'pending', requeue_attempts = coalesce(requeue_attempts, max_attempts),
+    max_attempts = attempts + coalesce(requeue_attempts, max_attempts), run_at = clock_timestamp(),
     cancel_requested = false, finished_at = NULL, updated_at = now()
 WHERE id = $1 AND status IN ('failed', 'cancelled')
 `
 
+// Grants the original max_attempts again, however often it was requeued (Q2).
 func (q *Queries) RequeueExecution(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.ExecContext(ctx, requeueExecution, id)
 	if err != nil {
@@ -723,7 +728,8 @@ func (q *Queries) RequeueExecution(ctx context.Context, id uuid.UUID) (int64, er
 
 const requeueFailedExecutions = `-- name: RequeueFailedExecutions :execrows
 UPDATE durable.executions
-SET status = 'pending', max_attempts = attempts + max_attempts, run_at = clock_timestamp(),
+SET status = 'pending', requeue_attempts = coalesce(requeue_attempts, max_attempts),
+    max_attempts = attempts + coalesce(requeue_attempts, max_attempts), run_at = clock_timestamp(),
     cancel_requested = false, finished_at = NULL, updated_at = now()
 WHERE status = 'failed'
   AND ($1::text = '' OR kind = $1::text)
@@ -735,6 +741,7 @@ type RequeueFailedExecutionsParams struct {
 	ErrorContains string
 }
 
+// Grants attempts like RequeueExecution.
 func (q *Queries) RequeueFailedExecutions(ctx context.Context, arg RequeueFailedExecutionsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, requeueFailedExecutions, arg.Kind, arg.ErrorContains)
 	if err != nil {
@@ -782,7 +789,7 @@ const startAttempt = `-- name: StartAttempt :one
 WITH u AS (
     UPDATE durable.executions e SET mode = coalesce(e.mode, $1::text)
     WHERE e.id = $2 AND e.owner_id = $3 AND e.token = $4
-    RETURNING e.id, e.queue, e.kind, e.scope, e.key, e.payload, e.payload_version, e.mode, e.status, e.attempts, e.max_attempts, e.run_at, e.owner_id, e.token, e.lease_expires_at, e.cancel_requested, e.checkpoint_name, e.checkpoint_data, e.last_error, e.output, e.created_at, e.updated_at, e.finished_at),
+    RETURNING e.id, e.queue, e.kind, e.scope, e.key, e.payload, e.payload_version, e.mode, e.status, e.attempts, e.max_attempts, e.run_at, e.owner_id, e.token, e.lease_expires_at, e.cancel_requested, e.checkpoint_name, e.checkpoint_data, e.last_error, e.output, e.created_at, e.updated_at, e.finished_at, e.requeue_attempts),
 a AS (
     INSERT INTO durable.execution_attempts (execution_id, attempt, owner_id, token)
     SELECT u.id, u.attempts, u.owner_id, u.token FROM u

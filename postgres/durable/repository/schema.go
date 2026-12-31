@@ -10,7 +10,8 @@ import "embed"
 //go:embed schema.sql
 var Schema string
 
-// Migrations holds numbered migration files (migrations/0001_init.sql, ...)
+// Migrations holds numbered migration files (migrations/0001_init.sql, a copy
+// of Schema, then one file per later change to installed databases)
 // for migration tools that read an fs.FS.
 //
 //go:embed migrations/*.sql

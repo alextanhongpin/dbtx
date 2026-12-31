@@ -182,13 +182,6 @@ func (c *Cache) GetOrCompute[T any](ctx context.Context, key string, o Options, 
 		if err != nil {
 			return zero, err
 		}
-		if token == 0 {
-			// Computing without the lease: take a version so the write is
-			// still ordered against other writers.
-			if token, err = postgres.New(c.cfg.DB.DB()).NextToken(ctx); err != nil {
-				return v, err
-			}
-		}
 		_, err = c.store(ctx, key, owner, token, b, o)
 		stored = err == nil
 		return v, err
@@ -217,7 +210,13 @@ func (c *Cache) GetOrCompute[T any](ctx context.Context, key string, o Options, 
 			return decode[T](r.Value)
 		}
 		if o.OnContention == ComputeAnyway || (!deadline.IsZero() && !time.Now().Before(deadline)) {
-			return compute(0, "")
+			// Computing without the lease: take the version before fn runs,
+			// so that a write or invalidation made meanwhile wins.
+			token, err := postgres.New(c.cfg.DB.DB()).ComputeToken(ctx, c.key(key))
+			if err != nil {
+				return zero, err
+			}
+			return compute(token, "")
 		}
 		t := time.NewTimer(o.PollInterval)
 		select {

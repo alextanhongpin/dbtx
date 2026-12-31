@@ -61,6 +61,9 @@ type KindOptions struct {
 	// Compensate submits an execution of kind Kind+".compensate" in the same
 	// transaction that records a final failure (Q9). Its payload is
 	// {"execution_id", "kind", "payload", "error"}. Register that kind too.
+	// It is submitted once per execution while its key is remembered
+	// (WorkerConfig.KeyRetention): a requeued execution that fails again does
+	// not submit another one.
 	Compensate bool
 }
 
@@ -202,21 +205,19 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 // RunOnce reaps, claims up to Concurrency executions, runs them, and returns
-// how many ran. Intended for tests and cron-style draining.
+// how many ran. If claiming fails partway, it runs what it had claimed and
+// returns the error too. Intended for tests and cron-style draining.
 func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 	if err := w.reap(ctx); err != nil {
 		return 0, err
 	}
 	jobs, err := w.claim(ctx, w.cfg.Concurrency)
-	if err != nil {
-		return 0, err
-	}
 	var wg sync.WaitGroup
 	for _, e := range jobs {
 		wg.Go(func() { w.process(ctx, ctx, e) })
 	}
 	wg.Wait()
-	return len(jobs), nil
+	return len(jobs), err
 }
 
 type claimed struct {
@@ -226,7 +227,8 @@ type claimed struct {
 }
 
 // claim takes up to limit executions, respecting per-kind concurrency, and
-// rotating the starting kind for fairness.
+// rotating the starting kind for fairness. The caller must run what it
+// returns even with an error: those executions are leased and counted.
 func (w *Worker) claim(ctx context.Context, limit int) ([]claimed, error) {
 	w.mu.Lock()
 	regs := slices.Clone(w.kinds)
@@ -247,11 +249,12 @@ func (w *Worker) claim(ctx context.Context, limit int) ([]claimed, error) {
 		if n <= 0 {
 			continue
 		}
+		// On an error, got still holds the executions already started.
 		got, err := w.claimKind(ctx, reg, n)
+		out = append(out, got...)
 		if err != nil {
 			return out, err
 		}
-		out = append(out, got...)
 		limit -= len(got)
 	}
 	return out, nil
@@ -366,15 +369,26 @@ func (w *Worker) registration(kind string) *registration {
 	return nil
 }
 
+// compensate submits the compensation of a final failure, once per execution
+// while its key is remembered. A requeued execution that fails again usually
+// has another error, so its request differs from the one already submitted:
+// that is not a reason to refuse recording the failure. The savepoint keeps
+// the mismatch from marking the caller's transaction rollback-only.
 func (w *Worker) compensate(txCtx context.Context, id, kind string, payload json.RawMessage, lastErr string) error {
-	_, err := submit(txCtx, w.cfg.DB, w.cfg.Queue, w.cfg.KeyRetention, SubmitRequest{
-		Kind:  kind + ".compensate",
-		Scope: "jobs.compensate",
-		Key:   id,
-		Payload: map[string]any{
-			"execution_id": id, "kind": kind, "payload": payload, "error": lastErr,
-		},
+	err := w.cfg.DB.RunInSubTx(txCtx, func(subCtx context.Context) error {
+		_, err := submit(subCtx, w.cfg.DB, w.cfg.Queue, w.cfg.KeyRetention, SubmitRequest{
+			Kind:  kind + ".compensate",
+			Scope: "jobs.compensate",
+			Key:   id,
+			Payload: map[string]any{
+				"execution_id": id, "kind": kind, "payload": payload, "error": lastErr,
+			},
+		})
+		return err
 	})
+	if errors.Is(err, durable.ErrRequestMismatch) {
+		return nil
+	}
 	return err
 }
 
@@ -441,8 +455,7 @@ func (w *Worker) processActivity(attemptCtx, ctx context.Context, c claimed) {
 		}
 	})
 	if e.isFinalized() {
-		w.observe(ctx, durable.EventSucceeded, e, nil)
-		return
+		return // complete has recorded and observed the success
 	}
 	// If the handler outlived its local lease, a success is still offered to
 	// the database, which accepts it only if nobody reclaimed or reaped the

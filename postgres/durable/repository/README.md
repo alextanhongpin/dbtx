@@ -24,7 +24,7 @@ finish and expire leases. Requires PostgreSQL 16+.
 ## Invariants
 
 - `schema.sql` must stay safe to apply repeatedly. `CREATE TABLE IF NOT EXISTS` does not change an existing table, so table changes also need a migration for installed databases. `[schema.sql:durable]`
-- After changing `schema.sql`, copy it over `migrations/0001_init.sql` and regenerate the queries. The two files are identical now, but no test compares them. `[schema.go:Migrations]`
+- After changing `schema.sql`, copy it over `migrations/0001_init.sql` and regenerate the queries. A test compares the two files. A table or function change also needs a new numbered migration for installed databases. `[schema_test.go:TestInitMigrationMatchesSchema]`
 - Never reset `durable.fencing_seq` and never delete rows from `durable.leases`: both keep fencing tokens increasing. `[schema.sql:durable.fencing_seq]`
 - Run `advance_fencing` after promoting a replica or restoring a backup, before workers resume. It advances `fencing_seq` and the token of every row in `durable.leases`, so current resource lease holders are fenced out. Held executions, keys, events and streams keep their token until they are claimed again, so stop their workers first. `[schema.sql:durable.advance_fencing]`
 - Lease expiry must be evaluated with `clock_timestamp()` after the row is locked; `now()` is fixed at transaction start, so time spent waiting would not count. The generic `lease_*` functions check it inside the locking statement, so a wait on an unchanged row may not be counted; owner and token still fence out a successor. `[schema.sql:durable.renew_lease]` `[schema.sql:durable.lease_renew]`
@@ -45,5 +45,5 @@ finish and expire leases. Requires PostgreSQL 16+.
 
 ## Verification
 
-- This package has no tests. Compile check from the repository root: `(cd postgres/durable && go vet ./repository/...)`
+- Run from the repository root: `(cd postgres/durable && go test ./repository/...)`. The upgrade test needs PostgreSQL, like the ones below.
 - Lease functions and reapplying the schema: `(cd postgres/durable && go test ./internal/engine/... ./inbox/...)`. Needs PostgreSQL through `DURABLE_TEST_DSN`, or `DATABASE_URL` when that is unset; database tests skip without either.

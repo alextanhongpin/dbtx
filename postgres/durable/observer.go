@@ -24,9 +24,9 @@ const (
 // Event describes one observation. Fields that do not apply are zero.
 type Event struct {
 	Type      EventType
-	Component string // "lease", "jobs", "outbox", "inbox", "keys", "schedule", "cache"
+	Component string // "lease", "jobs", "outbox", "inbox", "keys", "schedule", "janitor", "cache"
 	Kind      string // job kind or topic
-	Key       string // lease key, execution ID, stream key, message ID
+	Key       string // lease key, execution ID, stream key, message ID, schedule name, janitor cleanup
 	Token     int64
 	Attempt   int
 	Seq       int64

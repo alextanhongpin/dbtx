@@ -55,7 +55,10 @@ type Config struct {
 	PollInterval time.Duration // default 1s
 	MaxCatchUp   int           // ticks submitted per schedule per pass with MissedAll; default 100
 	MissedGrace  time.Duration // how late a tick may run under MissedNone; default 1m
-	Observer     durable.Observer
+	// Observer receives EventFailed for each due schedule that could not fire
+	// (Kind is the job kind, Key the schedule name), and with an empty Key
+	// when the due schedules could not be read.
+	Observer durable.Observer
 }
 
 type Scheduler struct{ cfg Config }
@@ -191,38 +194,51 @@ func (s *Scheduler) Run(ctx context.Context) error {
 }
 
 // RunOnce handles every due schedule once and returns how many jobs it
-// submitted.
+// submitted. A schedule that fails stays due and does not stop the others;
+// the errors are joined.
 func (s *Scheduler) RunOnce(ctx context.Context) (int, error) {
-	total := 0
+	var (
+		total int
+		errs  []error
+	)
 	seen := map[string]bool{}
 	for {
-		name, n, err := s.fireOne(ctx, seen)
-		if err != nil || name == "" {
-			return total, err
+		name, kind, n, err := s.fireOne(ctx, seen)
+		if err != nil {
+			if name != "" {
+				err = fmt.Errorf("schedule %q: %w", name, err)
+			}
+			errs = append(errs, err)
+			if ctx.Err() == nil {
+				durable.Observe(ctx, s.cfg.Observer, durable.Event{Type: durable.EventFailed, Component: "schedule",
+					Kind: kind, Key: name, Err: err})
+			}
+		} else {
+			total += n
+		}
+		// Without a name, nothing is due or the database cannot tell.
+		if name == "" || ctx.Err() != nil {
+			return total, errors.Join(errs...)
 		}
 		seen[name] = true
-		total += n
 	}
 }
 
-func (s *Scheduler) fireOne(ctx context.Context, seen map[string]bool) (string, int, error) {
-	var (
-		name      string
-		submitted int
-	)
+// fireOne handles one due schedule that is not in seen. The name is empty
+// when there is none; with an error it names the schedule that failed.
+func (s *Scheduler) fireOne(ctx context.Context, seen map[string]bool) (name, kind string, submitted int, err error) {
 	skip, _ := json.Marshal(mapKeys(seen))
-	err := s.cfg.DB.RunInTx(ctx, func(txCtx context.Context) error {
+	err = s.cfg.DB.RunInTx(ctx, func(txCtx context.Context) error {
 		q := postgres.New(s.cfg.DB.DBTx(txCtx))
 		due, err := q.NextDueSchedule(txCtx, skip)
 		if errors.Is(err, sql.ErrNoRows) {
-			name = ""
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		name = due.Name
-		spec, tz, kind, queue, missed, overlap := due.Spec, due.TimeZone, due.Kind, due.Queue, due.Missed, due.Overlap
+		name, kind = due.Name, due.Kind
+		spec, tz, queue, missed, overlap := due.Spec, due.TimeZone, due.Queue, due.Missed, due.Overlap
 		payload, next, now, lastExec := due.Payload, due.NextRunAt, due.Now, due.LastExecutionID
 		sp, err := parse(spec, tz)
 		if err != nil {
@@ -280,7 +296,7 @@ func (s *Scheduler) fireOne(ctx context.Context, seen map[string]bool) (string, 
 			NextRunAt: following, Fired: len(fire) > 0, LastTick: latest, LastExecutionID: lastID, Name: name,
 		})
 	})
-	return name, submitted, err
+	return name, kind, submitted, err
 }
 
 // latestTick returns the last tick at or before now, starting from a due tick

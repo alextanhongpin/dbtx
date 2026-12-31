@@ -31,6 +31,11 @@ WHERE source = sqlc.arg(source) AND aggregate_key = sqlc.arg(aggregate_key) AND 
 DELETE FROM durable.inbox_pending
 WHERE source = sqlc.arg(source) AND aggregate_key = sqlc.arg(aggregate_key) AND seq = sqlc.arg(seq);
 
+-- name: DeleteBufferedThrough :exec
+-- Removes buffered messages the stream has already passed.
+DELETE FROM durable.inbox_pending
+WHERE source = sqlc.arg(source) AND aggregate_key = sqlc.arg(aggregate_key) AND seq <= sqlc.arg(seq);
+
 -- name: SetInboxApplied :exec
 UPDATE durable.inbox_streams
 SET last_applied_seq = sqlc.arg(seq)::bigint, updated_at = now(),
@@ -47,19 +52,26 @@ WHERE source = sqlc.arg(source) AND aggregate_key = sqlc.arg(aggregate_key);
 UPDATE durable.inbox_messages SET execution_id = sqlc.arg(execution_id)::uuid
 WHERE source = sqlc.arg(source) AND message_id = sqlc.arg(message_id);
 
+-- name: GetMessageExecution :one
+-- The job Enqueue created for a message, while its dedup record exists.
+SELECT execution_id FROM durable.inbox_messages
+WHERE source = sqlc.arg(source) AND message_id = sqlc.arg(message_id) AND execution_id IS NOT NULL;
+
 -- name: ListInboxGaps :many
-SELECT s.source, s.aggregate_key, s.last_applied_seq,
-       coalesce((SELECT min(p.seq) FROM durable.inbox_pending p
-                 WHERE p.source = s.source AND p.aggregate_key = s.aggregate_key), 0)::bigint AS next_buffered,
+-- Buffered messages at or before the stream position are leftovers, not gaps.
+SELECT s.source, s.aggregate_key, s.last_applied_seq, n.seq::bigint AS next_buffered,
        s.gap_since::timestamptz AS gap_since
 FROM durable.inbox_streams s
-WHERE s.gap_since IS NOT NULL
+CROSS JOIN LATERAL (SELECT min(p.seq) AS seq FROM durable.inbox_pending p
+                    WHERE p.source = s.source AND p.aggregate_key = s.aggregate_key
+                      AND p.seq > s.last_applied_seq) n
+WHERE s.gap_since IS NOT NULL AND n.seq IS NOT NULL
   AND s.gap_since <= clock_timestamp() - sqlc.arg(min_age_us)::bigint * interval '1 microsecond'
 ORDER BY s.gap_since;
 
 -- name: MinBufferedSeq :one
 SELECT coalesce(min(seq), 0)::bigint AS seq FROM durable.inbox_pending
-WHERE source = sqlc.arg(source) AND aggregate_key = sqlc.arg(aggregate_key);
+WHERE source = sqlc.arg(source) AND aggregate_key = sqlc.arg(aggregate_key) AND seq > sqlc.arg(after_seq);
 
 -- name: PurgeInboxMessages :execrows
 DELETE FROM durable.inbox_messages m WHERE (m.source, m.message_id) IN (

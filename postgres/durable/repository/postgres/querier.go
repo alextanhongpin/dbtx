@@ -6,6 +6,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/alextanhongpin/dbtx/postgres/durable/internal/pg"
@@ -31,7 +32,9 @@ type Querier interface {
 	CacheEntryTTL(ctx context.Context, key string) (int64, error)
 	CancelExecution(ctx context.Context, id uuid.UUID) (string, error)
 	// Fails (no row) while another caller holds a live compute lease, or when a
-	// fresh value appeared since the caller looked.
+	// fresh value appeared since the caller looked. A new row starts at a new
+	// version, below this claim's token: the key may have had a tombstone that was
+	// purged, and an older computation must still not be able to store.
 	ClaimCompute(ctx context.Context, arg ClaimComputeParams) (int64, error)
 	// Candidates are filtered with now() so the partial indexes apply; the grant
 	// re-checks them with clock_timestamp() under the row lock.
@@ -49,6 +52,10 @@ type Querier interface {
 	CompareAndInvalidateCacheEntry(ctx context.Context, arg CompareAndInvalidateCacheEntryParams) (int64, error)
 	// Replaces a fresh value equal (as jsonb) to old, with a new version.
 	CompareAndSwapCacheEntry(ctx context.Context, arg CompareAndSwapCacheEntryParams) (int64, error)
+	// A version for a computation that holds no compute lease. Like a claim, it
+	// locks the row (when there is one) before taking the version, so it waits
+	// for an uncommitted write or invalidation instead of overtaking it.
+	ComputeToken(ctx context.Context, key string) (int64, error)
 	// topic '' counts every topic.
 	// Unpublished and dead rows are counted separately so each scan stays on its
 	// partial indexes and dead events never inflate the pending/running scan.
@@ -58,6 +65,8 @@ type Querier interface {
 	// which PurgeDead's cutoff also uses), served by outbox_events_dead_idx.
 	DeadEvents(ctx context.Context, arg DeadEventsParams) ([]DeadEventsRow, error)
 	DeleteBuffered(ctx context.Context, arg DeleteBufferedParams) error
+	// Removes buffered messages the stream has already passed.
+	DeleteBufferedThrough(ctx context.Context, arg DeleteBufferedThroughParams) error
 	DeleteSchedule(ctx context.Context, name string) error
 	EnsureInboxStream(ctx context.Context, arg EnsureInboxStreamParams) error
 	EnsureStreams(ctx context.Context, topics pg.JSON) error
@@ -81,6 +90,8 @@ type Querier interface {
 	GetExecution(ctx context.Context, id uuid.UUID) (DurableExecution, error)
 	GetExecutionByKey(ctx context.Context, arg GetExecutionByKeyParams) (DurableExecution, error)
 	GetJobKey(ctx context.Context, arg GetJobKeyParams) (GetJobKeyRow, error)
+	// The job Enqueue created for a message, while its dedup record exists.
+	GetMessageExecution(ctx context.Context, arg GetMessageExecutionParams) (sql.Null[uuid.UUID], error)
 	GetStep(ctx context.Context, arg GetStepParams) (GetStepRow, error)
 	GetStream(ctx context.Context, arg GetStreamParams) (GetStreamRow, error)
 	GetStreamHead(ctx context.Context, arg GetStreamHeadParams) (GetStreamHeadRow, error)
@@ -102,6 +113,7 @@ type Querier interface {
 	LeaseRenew(ctx context.Context, arg LeaseRenewParams) (bool, error)
 	LinkJobKey(ctx context.Context, arg LinkJobKeyParams) (bool, error)
 	ListFailedExecutions(ctx context.Context, arg ListFailedExecutionsParams) ([]DurableExecution, error)
+	// Buffered messages at or before the stream position are leftovers, not gaps.
 	ListInboxGaps(ctx context.Context, minAgeUs int64) ([]ListInboxGapsRow, error)
 	ListParked(ctx context.Context, arg ListParkedParams) ([]ListParkedRow, error)
 	// Tombstones key (D17) and returns the value it held, and whether that value
@@ -150,7 +162,9 @@ type Querier interface {
 	RenewCompute(ctx context.Context, arg RenewComputeParams) (int64, error)
 	RenewResourceLease(ctx context.Context, arg RenewResourceLeaseParams) (bool, error)
 	RequeueDeadEvent(ctx context.Context, id uuid.UUID) (int64, error)
+	// Grants the original max_attempts again, however often it was requeued (Q2).
 	RequeueExecution(ctx context.Context, id uuid.UUID) (int64, error)
+	// Grants attempts like RequeueExecution.
 	RequeueFailedExecutions(ctx context.Context, arg RequeueFailedExecutionsParams) (int64, error)
 	RequeuePublishedFrom(ctx context.Context, arg RequeuePublishedFromParams) (int64, error)
 	ResumeSchedule(ctx context.Context, arg ResumeScheduleParams) error

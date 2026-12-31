@@ -133,14 +133,18 @@ WHERE status = 'failed'
 ORDER BY id LIMIT sqlc.arg(lim)::integer;
 
 -- name: RequeueExecution :execrows
+-- Grants the original max_attempts again, however often it was requeued (Q2).
 UPDATE durable.executions
-SET status = 'pending', max_attempts = attempts + max_attempts, run_at = clock_timestamp(),
+SET status = 'pending', requeue_attempts = coalesce(requeue_attempts, max_attempts),
+    max_attempts = attempts + coalesce(requeue_attempts, max_attempts), run_at = clock_timestamp(),
     cancel_requested = false, finished_at = NULL, updated_at = now()
 WHERE id = sqlc.arg(id) AND status IN ('failed', 'cancelled');
 
 -- name: RequeueFailedExecutions :execrows
+-- Grants attempts like RequeueExecution.
 UPDATE durable.executions
-SET status = 'pending', max_attempts = attempts + max_attempts, run_at = clock_timestamp(),
+SET status = 'pending', requeue_attempts = coalesce(requeue_attempts, max_attempts),
+    max_attempts = attempts + coalesce(requeue_attempts, max_attempts), run_at = clock_timestamp(),
     cancel_requested = false, finished_at = NULL, updated_at = now()
 WHERE status = 'failed'
   AND (sqlc.arg(kind)::text = '' OR kind = sqlc.arg(kind)::text)

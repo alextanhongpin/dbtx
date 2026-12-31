@@ -87,7 +87,7 @@ postgres/durable/               package durable: errors, Permanent/RetryAfter/Ba
   internal/pg/                  SQL helpers: SQLSTATE, timeouts, IDs, nullable JSON
   repository/
     schema.sql                  full schema, incl. durable.lease_* (exported as Schema)
-    migrations/                 0001_init.sql (embed.FS)
+    migrations/                 0001_init.sql, 0002_..., (embed.FS)
     queries/                    sqlc input, one file per feature
     postgres/                   sqlc output (generated, do not edit)
   docs/                         design, decisions, failure modes, scenarios, learning guide

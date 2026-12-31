@@ -23,7 +23,7 @@ Usage examples are in the [durable README](../README.md#schedule).
 
 - `Config.Jobs` must use a `dbtx.DB` that joins the same transaction as `Config.DB`, or a job and its schedule's progress do not commit together. `[schedule.go:Scheduler.fireOne]`
 - `Schedule.Kind` must be registered in the jobs client. `Register` does not check it. `[schedule.go:Scheduler.Register]`
-- One failing schedule ends the pass: `RunOnce` returns at the first error, and due schedules are taken oldest first, so later ones wait until the failing one is fixed, paused or deleted. `[schedule.go:Scheduler.RunOnce]` `[../repository/queries/schedule.sql:NextDueSchedule]`
+- A failing schedule does not end the pass: `RunOnce` rolls it back, goes on with the other due schedules and returns the joined errors with the number of jobs the others submitted. The failing one stays due and is tried again on every pass until it is fixed, paused or deleted. `[schedule.go:Scheduler.RunOnce]`
 - The due row stays locked with `SKIP LOCKED` while its jobs are submitted, so two schedulers do not fire the same tick. `[../repository/queries/schedule.sql:NextDueSchedule]`
 - `Register` keeps the next tick unless the spec or time zone changed, and does not unpause a schedule. `[../repository/queries/schedule.sql:UpsertSchedule]`
 - `Resume` starts from the next tick after now; ticks during the pause are not submitted. `[schedule.go:Scheduler.Resume]`
@@ -38,8 +38,8 @@ Usage examples are in the [durable README](../README.md#schedule).
 
 - Inserts, updates and deletes rows in `durable.schedules`. `[../repository/queries/schedule.sql:AdvanceSchedule]`
 - Submits executions and their idempotency keys through `jobs.Client.Submit`. `[schedule.go:Scheduler.fireOne]`
-- `Run` polls every `PollInterval` and does not return or report errors from a pass. `[schedule.go:Scheduler.Run]`
-- `Config.Observer` is stored but never called. `[schedule.go:Config]`
+- `Run` polls every `PollInterval` and does not return errors from a pass. `[schedule.go:Scheduler.Run]`
+- Calls `Config.Observer` with `EventFailed` for each due schedule that failed in a pass (component `schedule`, the job kind and the schedule name), so a schedule that keeps failing is reported on every pass. Errors after `ctx` ends are not observed. `[schedule.go:Scheduler.RunOnce]`
 
 ## Verification
 

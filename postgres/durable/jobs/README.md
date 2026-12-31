@@ -36,11 +36,12 @@ and [schedule](../schedule/README.md) submit jobs through this package.
 - `RunStep` saves the request before the call and resends the saved request with the same key. Step names must be unique and stable within an execution. `[execution.go:Execution.RunStep]`
 - After an error from `Finalize`, check `TxOutcomeError`: `TxUnknown` means the commit may have succeeded. After success, the handler's own result is ignored. `[execution.go:Execution.Finalize]`
 - A claim is not cancelled by the worker's context, only by `RequestTimeout`, so shutdown does not lose a committed claim. Keep it that way. `[worker.go:Worker.claimKind]`
+- When a claim fails partway, the executions it had already started run anyway, and `RunOnce` returns their number together with the error. The ones granted but not started wait for their lease to expire and lose that attempt. `[worker.go:Worker.claim]` `[worker.go:Worker.claimKind]`
 - A tx-mode step that exceeds `StepTimeout` rolls back and waits for its lease to expire. The attempt is spent, its error is not stored and `EventLeaseLost` is observed. `[worker.go:Worker.processTx]`
 - Shutdown of `Run` hands unfinished work of both modes back without spending an attempt. Cancelling the context of `RunOnce` has no such rule. `[worker.go:Worker.handBack]` `[worker.go:Worker.RunOnce]`
 - Workers reap only kinds they registered, and only after `ReapGrace` (default the larger of `LeaseDuration` and `FinalizeTimeout`). `[worker.go:Worker.reap]`
-- Register `Kind+".compensate"` when `Compensate` is set. The compensation key is the execution ID and its payload includes the error. While that key is remembered, a second final failure after `Requeue` with the same error text submits no new compensation. With another error text it gets `ErrRequestMismatch`, which rolls back the failure record: the execution stays `running`, and the reaper can fail on it every pass and stop reaping this worker's other executions. `[worker.go:Worker.compensate]` `[worker.go:Worker.reap]`
-- `Requeue` sets `max_attempts` to `attempts + max_attempts`, using the current limit, so the grant grows with each requeue. Archived executions cannot be requeued. `[../repository/queries/jobs.sql:RequeueExecution]`
+- Register `Kind+".compensate"` when `Compensate` is set. The compensation key is the execution ID and its payload includes the error. While that key is remembered, another final failure after `Requeue` is recorded but submits no new compensation, whatever its error. `[worker.go:Worker.compensate]`
+- Every `Requeue` grants the number of attempts the execution was submitted with: the first one saves it in `requeue_attempts`, and each sets `max_attempts` to `attempts` plus that number. For an execution requeued before migration 0002, the limit it had at the migration counts as the original. Archived executions cannot be requeued. `[../repository/queries/jobs.sql:RequeueExecution]`
 - `Purge` and `PurgeArchive` keep an execution while its key is remembered; `Archive` does not wait for the key. `[../repository/queries/jobs.sql:PurgeExecutions]`
 
 ## Side Effects
@@ -49,8 +50,8 @@ and [schedule](../schedule/README.md) submit jobs through this package.
 - `Archive` drops steps and stores attempts as JSON in the archive row. `[../repository/queries/jobs.sql:ArchiveExecutions]`
 - `PurgeKeys` deletes expired keys of every scope, including those of package [keys](../keys/README.md). `[admin.go:Client.PurgeKeys]`
 - `Worker.Run` polls the database, runs up to `Concurrency` handler goroutines and renews activity leases every third of the lease. `[worker.go:Worker.Run]` `[worker.go:Worker.processActivity]`
-- `Janitor.Run` and `Worker.Run` do not return or report database errors; they try again on the next pass. `Janitor.Observer` is never called. `[admin.go:Janitor.Run]` `[worker.go:Worker.Run]`
-- Calls `Observer` for success, retry, failure, cancel, hand-back and lost leases, often before the transaction commits. A successful `Finalize` reports `EventSucceeded` twice. `[worker.go:Worker.observe]` `[worker.go:Worker.processActivity]`
+- `Janitor.Run` and `Worker.Run` do not return database errors; they try again on the next pass. The janitor reports them to its `Observer` as `EventFailed` with component `janitor`; the worker does not report failed claims or reaps. `[admin.go:Janitor.Run]` `[worker.go:Worker.Run]`
+- Calls `Observer` for success, retry, failure, cancel, hand-back and lost leases, often before the transaction commits. `[worker.go:Worker.observe]`
 - The reaper finishes the execution but leaves its last `execution_attempts` row without an outcome. `[worker.go:Worker.reap]`
 
 ## Verification

@@ -13,7 +13,7 @@ queries contract.
 - `Querier` lists every generated method. `[querier.go:Querier]`
 - `Durable*` structs mirror the tables. `[models.go:DurableExecution]`
 - Lease transitions on any conforming table (`LeaseRenew`, `LeaseLock`, `LeaseFinish`, `LeaseExpire`, `LeaseContract`), resource leases (`*ResourceLease`, `ReleaseResourceOwner`), and timeout, clock and token helpers. `[lease.sql.go:Queries.LeaseFinish]`
-- `TryAdvisoryXactLock` and `AdvisoryXactLock` are generated, but no package calls them: [txlock](../../txlock/README.md) builds its own statements. `[lease.sql.go:Queries.AdvisoryXactLock]`
+- `TryAdvisoryXactLock`, `AdvisoryXactLock` and `NextToken` are generated, but no package calls them. [txlock](../../txlock/README.md) builds its own statements. `[lease.sql.go:Queries.AdvisoryXactLock]`
 - `idempotency_keys`: claim, response, checkpoint, release, abort, purge, and the job key link in `jobs.sql.go`. `[keys.sql.go:Queries.BeginKey]`
 - `executions`, steps, attempts and archive. `[jobs.sql.go:Queries.ClaimExecutions]`
 - `outbox_events`, heads and streams. `[outbox.sql.go:Queries.ClaimStreams]`

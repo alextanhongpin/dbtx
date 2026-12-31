@@ -26,8 +26,8 @@ func (q *Queries) CacheEntryTTL(ctx context.Context, key string) (int64, error) 
 }
 
 const claimCompute = `-- name: ClaimCompute :one
-INSERT INTO durable.cache AS c (key, compute_owner, compute_expires_at)
-VALUES ($1, $2::text, clock_timestamp() + $3::bigint * interval '1 microsecond')
+INSERT INTO durable.cache AS c (key, version, compute_owner, compute_expires_at)
+VALUES ($1, nextval('durable.fencing_seq'), $2::text, clock_timestamp() + $3::bigint * interval '1 microsecond')
 ON CONFLICT (key) DO UPDATE
 SET compute_owner = EXCLUDED.compute_owner, compute_expires_at = EXCLUDED.compute_expires_at
 WHERE (c.compute_owner IS NULL OR c.compute_expires_at <= clock_timestamp())
@@ -42,7 +42,9 @@ type ClaimComputeParams struct {
 }
 
 // Fails (no row) while another caller holds a live compute lease, or when a
-// fresh value appeared since the caller looked.
+// fresh value appeared since the caller looked. A new row starts at a new
+// version, below this claim's token: the key may have had a tombstone that was
+// purged, and an older computation must still not be able to store.
 func (q *Queries) ClaimCompute(ctx context.Context, arg ClaimComputeParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, claimCompute, arg.Key, arg.Owner, arg.TtlUs)
 	var token int64
@@ -103,6 +105,22 @@ func (q *Queries) CompareAndSwapCacheEntry(ctx context.Context, arg CompareAndSw
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const computeToken = `-- name: ComputeToken :one
+WITH locked AS MATERIALIZED (
+    SELECT 1 FROM durable.cache WHERE key = $1 FOR UPDATE)
+SELECT nextval('durable.fencing_seq')::bigint AS token FROM (SELECT count(*) FROM locked) l
+`
+
+// A version for a computation that holds no compute lease. Like a claim, it
+// locks the row (when there is one) before taking the version, so it waits
+// for an uncommitted write or invalidation instead of overtaking it.
+func (q *Queries) ComputeToken(ctx context.Context, key string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, computeToken, key)
+	var token int64
+	err := row.Scan(&token)
+	return token, err
 }
 
 const expireCacheEntry = `-- name: ExpireCacheEntry :execrows
