@@ -191,20 +191,34 @@ func (s *Scheduler) Run(ctx context.Context) error {
 }
 
 // RunOnce handles every due schedule once and returns how many jobs it
-// submitted.
+// submitted. A schedule that fails stays due and does not stop the others;
+// the errors are joined.
 func (s *Scheduler) RunOnce(ctx context.Context) (int, error) {
-	total := 0
+	var (
+		total int
+		errs  []error
+	)
 	seen := map[string]bool{}
 	for {
 		name, n, err := s.fireOne(ctx, seen)
-		if err != nil || name == "" {
-			return total, err
+		if err != nil {
+			if name != "" {
+				err = fmt.Errorf("schedule %q: %w", name, err)
+			}
+			errs = append(errs, err)
+		} else {
+			total += n
+		}
+		// Without a name, nothing is due or the database cannot tell.
+		if name == "" || ctx.Err() != nil {
+			return total, errors.Join(errs...)
 		}
 		seen[name] = true
-		total += n
 	}
 }
 
+// fireOne handles one due schedule that is not in seen. The name is empty
+// when there is none; with an error it names the schedule that failed.
 func (s *Scheduler) fireOne(ctx context.Context, seen map[string]bool) (string, int, error) {
 	var (
 		name      string
