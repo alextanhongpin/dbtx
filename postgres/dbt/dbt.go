@@ -92,8 +92,9 @@ type rowPlan struct {
 	byColumn map[string]internal.Field
 }
 
-// New compiles tmpl. Template errors, unknown @params and invalid SQL are all
-// reported here rather than at execution time.
+// New compiles tmpl. Template errors, unknown @params, $n placeholders mixed
+// with @params, and invalid SQL are all reported here rather than at execution
+// time.
 func New[P, R any](tmpl string, opts ...Option) (*SQL[P, R], error) {
 	cfg := config{left: "{{", right: "}}"}
 	for _, opt := range opts {
@@ -122,7 +123,12 @@ func New[P, R any](tmpl string, opts ...Option) (*SQL[P, R], error) {
 		return nil, fmt.Errorf("dbt: executing template: %w", err)
 	}
 
-	query, names := rewriteParams(buf.String())
+	query, names, positional := rewriteParams(buf.String())
+	if positional && len(names) > 0 {
+		// There is no way to pass a value for $n, and renumbering @name around it
+		// would only hide that.
+		return nil, fmt.Errorf("dbt: query mixes $n placeholders with @%s; use only @name parameters", names[0])
+	}
 
 	byAlias := make(map[string]internal.Field, len(paramFields))
 	for _, f := range paramFields {

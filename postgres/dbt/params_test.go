@@ -31,7 +31,7 @@ func TestRewriteParams(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotSQL, gotArgs := rewriteParams(tt.in)
+			gotSQL, gotArgs, _ := rewriteParams(tt.in)
 			if gotSQL != tt.wantSQL {
 				t.Errorf("sql\n got: %s\nwant: %s", gotSQL, tt.wantSQL)
 			}
@@ -42,12 +42,34 @@ func TestRewriteParams(t *testing.T) {
 	}
 }
 
+func TestRewriteParamsPositional(t *testing.T) {
+	for in, want := range map[string]bool{
+		`$1 @a`:                true,
+		`@a = $12`:             true,
+		`a=$1`:                 true,
+		`$1`:                   true,
+		`@a`:                   false,
+		`'$1' @a`:              false,
+		`"$1" @a`:              false,
+		"-- $1\n@a":            false,
+		`/* $1 */ @a`:          false,
+		`$$ $1 $$ @a`:          false,
+		`$fn$ $1 $fn$ @a`:      false,
+		`select col$1 from @a`: false,
+		`@a $`:                 false,
+	} {
+		if _, _, got := rewriteParams(in); got != want {
+			t.Errorf("%q: got %t, want %t", in, got, want)
+		}
+	}
+}
+
 func FuzzRewriteParams(f *testing.F) {
 	for _, s := range []string{"@a", "'@a'", "$$@a$$", "/*@a", "-- @a", `"@a`, "E'\\", "$x$"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		out, args := rewriteParams(s) // must not panic or loop
+		out, args, _ := rewriteParams(s) // must not panic or loop
 		if len(args) == 0 && out != s {
 			t.Fatalf("no params but output changed: %q -> %q", s, out)
 		}

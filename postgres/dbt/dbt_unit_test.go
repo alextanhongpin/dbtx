@@ -199,6 +199,8 @@ func TestCompileErrors(t *testing.T) {
 		{"unknown param", `select 1 where x = @nope`, ErrUnknownParam},
 		{"typo in exclusion", `select {{ cols "-" "nmae" }} from users`, ErrUnknownColumn},
 		{"nothing left to select", `select {{ cols "-" "id" "name" "age" }} from users`, ErrNoColumns},
+		{"positional before named", `select 1 where 1 = $1 and 2 = @id`, nil},
+		{"positional after named", `select 1 where 1 = @id and 2 = $2`, nil},
 		{"bad template", `select {{ cols `, nil},
 		{"unknown func", `select {{ nope }}`, nil},
 	}
