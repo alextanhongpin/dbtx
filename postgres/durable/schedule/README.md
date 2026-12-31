@@ -38,8 +38,8 @@ Usage examples are in the [durable README](../README.md#schedule).
 
 - Inserts, updates and deletes rows in `durable.schedules`. `[../repository/queries/schedule.sql:AdvanceSchedule]`
 - Submits executions and their idempotency keys through `jobs.Client.Submit`. `[schedule.go:Scheduler.fireOne]`
-- `Run` polls every `PollInterval` and does not return or report errors from a pass. `[schedule.go:Scheduler.Run]`
-- `Config.Observer` is stored but never called. `[schedule.go:Config]`
+- `Run` polls every `PollInterval` and does not return errors from a pass. `[schedule.go:Scheduler.Run]`
+- Calls `Config.Observer` with `EventFailed` for each due schedule that failed in a pass (component `schedule`, the job kind and the schedule name), so a schedule that keeps failing is reported on every pass. Errors after `ctx` ends are not observed. `[schedule.go:Scheduler.RunOnce]`
 
 ## Verification
 

@@ -50,7 +50,7 @@ and [schedule](../schedule/README.md) submit jobs through this package.
 - `Archive` drops steps and stores attempts as JSON in the archive row. `[../repository/queries/jobs.sql:ArchiveExecutions]`
 - `PurgeKeys` deletes expired keys of every scope, including those of package [keys](../keys/README.md). `[admin.go:Client.PurgeKeys]`
 - `Worker.Run` polls the database, runs up to `Concurrency` handler goroutines and renews activity leases every third of the lease. `[worker.go:Worker.Run]` `[worker.go:Worker.processActivity]`
-- `Janitor.Run` and `Worker.Run` do not return or report database errors; they try again on the next pass. `Janitor.Observer` is never called. `[admin.go:Janitor.Run]` `[worker.go:Worker.Run]`
+- `Janitor.Run` and `Worker.Run` do not return database errors; they try again on the next pass. The janitor reports them to its `Observer` as `EventFailed` with component `janitor`; the worker does not report failed claims or reaps. `[admin.go:Janitor.Run]` `[worker.go:Worker.Run]`
 - Calls `Observer` for success, retry, failure, cancel, hand-back and lost leases, often before the transaction commits. `[worker.go:Worker.observe]`
 - The reaper finishes the execution but leaves its last `execution_attempts` row without an outcome. `[worker.go:Worker.reap]`
 

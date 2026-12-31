@@ -1,6 +1,7 @@
 package schedule_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -13,12 +14,14 @@ import (
 )
 
 // A schedule that fails does not keep later ones from firing; its error is
-// returned, and it stays due.
+// returned and observed, and it stays due.
 func TestFailingScheduleDoesNotBlockOthers(t *testing.T) {
 	ctx := t.Context()
 	db := dbtx.New(durabletest.NewDB(t))
 	jc, _ := jobs.NewClient(jobs.Config{DB: db, Kinds: []string{"report"}})
-	s, err := schedule.New(schedule.Config{DB: db, Jobs: jc})
+	var events []durable.Event
+	s, err := schedule.New(schedule.Config{DB: db, Jobs: jc, Observer: durable.ObserverFunc(
+		func(_ context.Context, e durable.Event) { events = append(events, e) })})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +38,10 @@ func TestFailingScheduleDoesNotBlockOthers(t *testing.T) {
 	}
 	if got := countJobs(t, db); got != 1 {
 		t.Fatalf("%d jobs", got)
+	}
+	if len(events) != 1 || events[0].Type != durable.EventFailed || events[0].Component != "schedule" ||
+		events[0].Kind != "unregistered" || events[0].Key != "bad" || !errors.Is(events[0].Err, durable.ErrUnknownKind) {
+		t.Fatalf("events %+v", events)
 	}
 	// Only the failing one is still due.
 	if n, err := s.RunOnce(ctx); n != 0 || !errors.Is(err, durable.ErrUnknownKind) {

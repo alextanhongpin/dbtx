@@ -127,7 +127,10 @@ type Janitor struct {
 	// their key has expired.
 	Archive          bool
 	ArchiveRetention time.Duration // default 30 days
-	Observer         durable.Observer
+	// Observer receives EventFailed when a cleanup statement fails. Component
+	// is "janitor" and Key the cleanup: "purge", "archive", "purge_archive" or
+	// "purge_keys". The next pass tries it again.
+	Observer durable.Observer
 }
 
 // Run purges until ctx ends. Each pass repeats a purge while it fills a batch.
@@ -146,9 +149,12 @@ func (j *Janitor) Run(ctx context.Context) error {
 	if archiveRetention <= 0 {
 		archiveRetention = 30 * 24 * time.Hour
 	}
-	batches := func(fn func() (int64, error)) {
+	batches := func(name string, fn func() (int64, error)) {
 		for {
 			n, err := fn()
+			if err != nil && ctx.Err() == nil {
+				durable.Observe(ctx, j.Observer, durable.Event{Type: durable.EventFailed, Component: "janitor", Key: name, Err: err})
+			}
 			if err != nil || n < 1000 || ctx.Err() != nil {
 				return
 			}
@@ -156,12 +162,12 @@ func (j *Janitor) Run(ctx context.Context) error {
 	}
 	for {
 		if j.Archive {
-			batches(func() (int64, error) { return j.Client.Archive(ctx, time.Now().Add(-retention), 1000) })
-			batches(func() (int64, error) { return j.Client.PurgeArchive(ctx, time.Now().Add(-archiveRetention), 1000) })
+			batches("archive", func() (int64, error) { return j.Client.Archive(ctx, time.Now().Add(-retention), 1000) })
+			batches("purge_archive", func() (int64, error) { return j.Client.PurgeArchive(ctx, time.Now().Add(-archiveRetention), 1000) })
 		} else {
-			batches(func() (int64, error) { return j.Client.Purge(ctx, time.Now().Add(-retention), 1000) })
+			batches("purge", func() (int64, error) { return j.Client.Purge(ctx, time.Now().Add(-retention), 1000) })
 		}
-		batches(func() (int64, error) { return j.Client.PurgeKeys(ctx, 1000) })
+		batches("purge_keys", func() (int64, error) { return j.Client.PurgeKeys(ctx, 1000) })
 		t := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
