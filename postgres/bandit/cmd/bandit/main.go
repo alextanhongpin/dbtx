@@ -238,7 +238,7 @@ func execute(ctx context.Context, args []string, out, errOut io.Writer) error {
 		}
 		return nil
 	case "serve":
-		server := &http.Server{Addr: *address, Handler: dashboard.New(b), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+		server := &http.Server{Addr: *address, Handler: loopbackOnly(dashboard.New(b)), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 		listener, err := net.Listen("tcp", *address)
 		if err != nil {
 			return err

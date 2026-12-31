@@ -130,7 +130,8 @@ Enter your experiment ID. The view shows counts, conversion rates, relative lift
 and the treatment-minus-control confidence interval. Select 90%, 95%, or 99%
 confidence; active experiments are marked provisional. Missing denominators and
 insufficient samples display unavailable metrics rather than fabricated intervals.
-The command binds to loopback only and performs no migrations or data writes.
+The command binds to loopback only, rejects requests whose `Host` is not localhost
+or a loopback IP (against DNS rebinding), and performs no migrations or data writes.
 
 Embed the dashboard in an existing application with `dashboard.New(repo)` (import
 `github.com/alextanhongpin/dbtx/postgres/ab/dashboard`). It accepts only a `Results`
