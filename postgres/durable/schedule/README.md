@@ -31,7 +31,8 @@ Usage examples are in the [durable README](../README.md#schedule).
 - With `MissedAll`, at most `MaxCatchUp` ticks are submitted per pass; later passes continue from there. `[schedule.go:Scheduler.fireOne]`
 - Due times and ticks use the database clock, not the application's. `[../repository/queries/schedule.sql:LockSchedule]`
 - When both day fields are restricted, either may match. Only a literal `*` or `?` counts as unrestricted, so `*/2` is a restriction. `[spec.go:cron.dayMatches]`
-- `cron.Next` steps with `time.Date` and assumes each step moves forward. Where a daylight-saving gap maps the next hour or midnight back (for example 02:00 in `America/New_York` or midnight in `America/Santiago`), it loops forever and ignores `ctx`. `Register`, `Resume` and `RunOnce` then hang, and `RunOnce` keeps the schedule row locked. Use UTC for specs that restrict the hour, day or month in such zones. `[spec.go:cron.Next]`
+- Cron ticks follow wall time in the schedule's zone. A tick whose wall time does not exist because the clocks went forward is skipped; one whose wall time occurs twice fires both times. `[spec.go:Parse]`
+- `cron.Next` must move forward on every step. `time.Date` alone does not guarantee that: near a clock change it can return an earlier time, which would make the loop endless. `[spec.go:cron.Next]`
 
 ## Side Effects
 
