@@ -1,6 +1,10 @@
 package jsonb_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -186,4 +190,34 @@ returning to_jsonb(books)
 			t.Logf("book=%v author=%v user=%v", *i.Book, *i.Author, *i.User)
 		}
 	})
+}
+
+func TestQueryContextComparesKeysOnce(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	type row struct {
+		N       json.Number `json:"n"`
+		Missing string      `json:"missing"`
+	}
+	js := jsonb.New(dbtest.DB(t))
+
+	// Comparing keys decodes the JSON into an any, which fails for a number
+	// beyond float64. Decoding into row does not, so the second row shows whether
+	// it was compared.
+	const stmt = `select jsonb_build_object('n', n) from (values (1, 1::numeric), (2, 1e400)) v(id, n) order by id`
+	for range 2 {
+		rows, err := js.QueryContext[row](t.Context(), stmt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0].N != "1" || len(rows[1].N) != 401 {
+			t.Fatalf("got %v", rows)
+		}
+	}
+	if got := strings.Count(logs.String(), "columns mismatch"); got != 1 {
+		t.Errorf("got %d warnings, want 1:\n%s", got, logs.String())
+	}
 }

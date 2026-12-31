@@ -92,8 +92,9 @@ type rowPlan struct {
 	byColumn map[string]internal.Field
 }
 
-// New compiles tmpl. Template errors, unknown @params and invalid SQL are all
-// reported here rather than at execution time.
+// New compiles tmpl. Template errors, unknown @params, $n placeholders mixed
+// with @params, and invalid SQL are all reported here rather than at execution
+// time.
 func New[P, R any](tmpl string, opts ...Option) (*SQL[P, R], error) {
 	cfg := config{left: "{{", right: "}}"}
 	for _, opt := range opts {
@@ -122,7 +123,12 @@ func New[P, R any](tmpl string, opts ...Option) (*SQL[P, R], error) {
 		return nil, fmt.Errorf("dbt: executing template: %w", err)
 	}
 
-	query, names := rewriteParams(buf.String())
+	query, names, positional := rewriteParams(buf.String())
+	if positional && len(names) > 0 {
+		// There is no way to pass a value for $n, and renumbering @name around it
+		// would only hide that.
+		return nil, fmt.Errorf("dbt: query mixes $n placeholders with @%s; use only @name parameters", names[0])
+	}
 
 	byAlias := make(map[string]internal.Field, len(paramFields))
 	for _, f := range paramFields {
@@ -195,7 +201,8 @@ func (s *SQL[P, R]) QueryContext(ctx context.Context, db DB, p P) ([]R, error) {
 }
 
 // QueryRowContext scans the first row, returning sql.ErrNoRows if there is
-// none. Any further rows are ignored.
+// none. Any further rows are ignored, but an error sent after the first row is
+// returned.
 func (s *SQL[P, R]) QueryRowContext(ctx context.Context, db DB, p P) (R, error) {
 	var zero R
 	args, err := s.Args(p)
@@ -218,7 +225,16 @@ func (s *SQL[P, R]) QueryRowContext(ctx context.Context, db DB, p P) (R, error) 
 		}
 		return zero, sql.ErrNoRows
 	}
-	return scan()
+	v, err := scan()
+	if err != nil {
+		return zero, err
+	}
+	// Close reads the rest of the result, so it reports errors sent after the
+	// first row, such as a deferred constraint failing at autocommit.
+	if err := rows.Close(); err != nil {
+		return zero, err
+	}
+	return v, nil
 }
 
 // ExecContext runs a statement that doesn't return rows.

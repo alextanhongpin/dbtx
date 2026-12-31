@@ -8,17 +8,15 @@ import (
 
 // rewriteParams replaces @name placeholders with positional $n parameters and
 // returns the distinct names in positional order. Repeated names reuse the
-// same $n.
+// same $n. positional reports whether s already contains $n placeholders, whose
+// numbers would clash with the generated ones.
 //
 // Unlike a regexp it is lexically aware: placeholders are never recognized
 // inside '...' / E'...' strings, "..." identifiers, -- and /* */ comments
 // (which nest, as in Postgres), or $tag$...$tag$ dollar-quoted bodies. The
 // operators @>, @?, @@ and friends are left alone, and so is "a@b".
-func rewriteParams(s string) (string, []string) {
-	var (
-		b    strings.Builder
-		args []string
-	)
+func rewriteParams(s string) (query string, args []string, positional bool) {
+	var b strings.Builder
 	b.Grow(len(s))
 
 	for i := 0; i < len(s); {
@@ -34,6 +32,7 @@ func rewriteParams(s string) (string, []string) {
 		case c == '/' && i+1 < len(s) && s[i+1] == '*':
 			end = skipBlockComment(s, i)
 		case c == '$':
+			positional = positional || isPositional(s, i)
 			end = skipDollarQuoted(s, i)
 		case c == '@' && isParamStart(s, i):
 			j := i + 1
@@ -56,7 +55,14 @@ func rewriteParams(s string) (string, []string) {
 		b.WriteString(s[i:end])
 		i = end
 	}
-	return b.String(), args
+	return b.String(), args, positional
+}
+
+// isPositional reports whether the '$' at s[i] starts a $n placeholder, rather
+// than being part of an identifier like a$1.
+func isPositional(s string, i int) bool {
+	return i+1 < len(s) && '0' <= s[i+1] && s[i+1] <= '9' &&
+		(i == 0 || !isIdentByte(s[i-1]))
 }
 
 func isParamStart(s string, i int) bool {

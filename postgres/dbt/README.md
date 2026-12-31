@@ -60,7 +60,7 @@ fmt.Println(createUser)
 user, err := createUser.QueryRowContext(ctx, db, CreateUserParams{Name: "john", Email: "john@a.co"})
 ```
 
-Compile queries once, at package level. `New` reports template errors, unknown `@params` and invalid SQL immediately, so a broken query fails at program start rather than on first use.
+Compile queries once, at package level. `New` reports template errors, unknown `@params`, `$n` mixed with `@params`, and invalid SQL immediately, so a broken query fails at program start rather than on first use.
 
 Any `*sql.DB`, `*sql.Tx` or `*sql.Conn` works:
 
@@ -135,7 +135,7 @@ Parameter detection is lexical, not a regexp. Placeholders are **not** recognize
 * `--` and `/* … */` comments (which nest, as in Postgres)
 * `$$ … $$` and `$tag$ … $tag$` bodies
 
-and the operators `@>`, `@?` and `@@` are left alone. `$1`-style placeholders already in the query are kept.
+and the operators `@>`, `@?` and `@@` are left alone. A query may use `$1`-style placeholders instead, which are kept as they are, but not together with `@name`: that is a compile error.
 
 If a query contains `{{` as data (for example `'{{1,2},{3,4}}'::int[]`), switch the template delimiters:
 
@@ -279,13 +279,13 @@ The exported functions, methods and errors are listed under [API](#api); tag rul
 
 ## Invariants
 
-- Do not mix `$n` placeholders with `@name` parameters. Numbering of `@name` always starts at `$1`, so an existing `$1` ends up sharing the first named argument. A query with only `$n` placeholders gets no arguments from `Args`. `[params.go:rewriteParams]`
+- `New` rejects a query that mixes `$n` placeholders with `@name` parameters: numbering of `@name` always starts at `$1`, so they would share arguments. A query with only `$n` placeholders gets no arguments from `Args`. `[dbt.go:New]` `[params.go:rewriteParams]`
 - Put a space inside `<@ name` when `name` is a column. `<@name` is read as `<` followed by the parameter `@name`. `[params.go:isParamStart]`
 - `P` must be a struct or a pointer to one if the query uses parameters. A nil pointer then returns `ErrNilParams`; without parameters `Args` ignores the value, although `New` still checks the struct fields of `P`. `[dbt.go:SQL.Args]` `[dbt.go:New]`
 - A nil embedded pointer in the parameters is sent as `NULL`. `[internal/fields.go:Field.Get]`
 - `R` may be a struct, a scalar or a pointer to either, but not a pointer to a pointer. `[dbt.go:New]`
 - Result columns must match field aliases (`author_id`, not `author.id`). Hand-written joins must alias their columns that way. `[dbt.go:SQL.scanner]`
-- `QueryRowContext` does not report extra rows, and it discards the error from closing the result set. Errors that PostgreSQL sends after the first row, such as a deferred constraint failing at autocommit, are not returned. Use `QueryContext` where that matters. `[dbt.go:SQL.QueryRowContext]`
+- `QueryRowContext` does not report extra rows. It must return the error from closing the result set: that is where errors sent after the first row arrive, such as a deferred constraint failing at autocommit. `[dbt.go:SQL.QueryRowContext]`
 - Helper output must stay quoted by `quoteIdent`, and SQL must pass through `ParseQuery` after parameters are rewritten. `[dbt.go:New]`
 - Templates are trusted code. Values must be passed as parameters, not formatted into the template. `[dbt.go:New]`
 

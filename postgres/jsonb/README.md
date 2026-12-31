@@ -101,7 +101,7 @@ See [jsonb_test.go](jsonb_test.go) for table setup and aggregate examples.
 - A missing or extra key never fails a query; it only causes a warning. `[jsonb.go:JSONB.QueryRowContext]`
 - The warning is partial: slice elements and values behind nil pointers are not compared, so `[]Book` and `*Book` produce no key warnings. `[internal/reflect.go:CompareStructAndMap]`
 - In the log, `missing` lists JSON keys absent from the struct, and `extra` lists struct fields absent from the JSON. `[jsonb.go:JSONB.QueryRowContext]`
-- `QueryRowContext` compares keys at most once per (type, statement text) on each `JSONB`. The first call counts even if it fails or returns NULL, and so does an earlier `QueryContext` call with the same type and statement that returned a row. `QueryContext` compares every row and can warn, from the first row only, on every call. `[jsonb.go:JSONB.QueryRowContext]` `[jsonb.go:JSONB.QueryContext]`
+- `QueryContext` and `QueryRowContext` share a record of seen (type, statement text) pairs on each `JSONB`, and compare keys only for a pair that is not in it. So each pair is compared at most once, for one row. `QueryContext` compares its first row; rows after it are only decoded. The row counts even if it is NULL or fails to decode, and a `QueryRowContext` call counts even if it returns no row, but a `QueryContext` call without rows does not. `[jsonb.go:JSONB.QueryRowContext]` `[jsonb.go:JSONB.QueryContext]`
 - The record of seen statements is never evicted. Reuse one `JSONB` and pass values as arguments; statement text built per call grows it without limit. `[jsonb.go:JSONB]`
 - Do not copy a `JSONB` after use: it contains a `sync.Map`. `[jsonb.go:JSONB]`
 
