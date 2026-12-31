@@ -105,6 +105,22 @@ func (q *Queries) CompareAndSwapCacheEntry(ctx context.Context, arg CompareAndSw
 	return result.RowsAffected()
 }
 
+const computeToken = `-- name: ComputeToken :one
+WITH locked AS MATERIALIZED (
+    SELECT 1 FROM durable.cache WHERE key = $1 FOR UPDATE)
+SELECT nextval('durable.fencing_seq')::bigint AS token FROM (SELECT count(*) FROM locked) l
+`
+
+// A version for a computation that holds no compute lease. Like a claim, it
+// locks the row (when there is one) before taking the version, so it waits
+// for an uncommitted write or invalidation instead of overtaking it.
+func (q *Queries) ComputeToken(ctx context.Context, key string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, computeToken, key)
+	var token int64
+	err := row.Scan(&token)
+	return token, err
+}
+
 const expireCacheEntry = `-- name: ExpireCacheEntry :execrows
 UPDATE durable.cache
 SET expires_at = clock_timestamp() + $1::bigint * interval '1 microsecond',

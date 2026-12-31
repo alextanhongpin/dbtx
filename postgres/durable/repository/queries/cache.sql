@@ -23,6 +23,14 @@ WHERE (c.compute_owner IS NULL OR c.compute_expires_at <= clock_timestamp())
   AND NOT (c.value IS NOT NULL AND c.expires_at > clock_timestamp())
 RETURNING nextval('durable.fencing_seq')::bigint AS token;
 
+-- name: ComputeToken :one
+-- A version for a computation that holds no compute lease. Like a claim, it
+-- locks the row (when there is one) before taking the version, so it waits
+-- for an uncommitted write or invalidation instead of overtaking it.
+WITH locked AS MATERIALIZED (
+    SELECT 1 FROM durable.cache WHERE key = sqlc.arg(key) FOR UPDATE)
+SELECT nextval('durable.fencing_seq')::bigint AS token FROM (SELECT count(*) FROM locked) l;
+
 -- name: StoreComputed :execrows
 UPDATE durable.cache
 SET value = sqlc.arg(value)::jsonb, version = sqlc.arg(token)::bigint,

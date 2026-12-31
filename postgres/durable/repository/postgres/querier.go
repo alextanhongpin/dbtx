@@ -49,6 +49,10 @@ type Querier interface {
 	CompareAndInvalidateCacheEntry(ctx context.Context, arg CompareAndInvalidateCacheEntryParams) (int64, error)
 	// Replaces a fresh value equal (as jsonb) to old, with a new version.
 	CompareAndSwapCacheEntry(ctx context.Context, arg CompareAndSwapCacheEntryParams) (int64, error)
+	// A version for a computation that holds no compute lease. Like a claim, it
+	// locks the row (when there is one) before taking the version, so it waits
+	// for an uncommitted write or invalidation instead of overtaking it.
+	ComputeToken(ctx context.Context, key string) (int64, error)
 	// topic '' counts every topic.
 	// Unpublished and dead rows are counted separately so each scan stays on its
 	// partial indexes and dead events never inflate the pending/running scan.
