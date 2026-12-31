@@ -60,7 +60,7 @@ func run() error {
 		reader = repository.New(db)
 	}
 	log.Printf("A/B dashboard: http://%s/?experiment=checkout-v1 (demo=%t)", *addr, *demo)
-	server := &http.Server{Addr: *addr, Handler: dashboard.New(reader), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: *addr, Handler: loopbackOnly(dashboard.New(reader)), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	return server.ListenAndServe()
 }
 func main() {

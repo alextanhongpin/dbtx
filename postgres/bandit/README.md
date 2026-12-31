@@ -21,7 +21,8 @@ completed simulations to compare. For the default 120-run comparison choose
 scenario probabilities, horizon, experiment, and implementation version.
 
 The dashboard is read-only, has no authentication, and the CLI only permits
-loopback IP bindings. All charts, scripts, and styles are bundled; no CDN is
+loopback IP bindings and requests whose `Host` is localhost or a loopback IP
+(against DNS rebinding). All charts, scripts, and styles are bundled; no CDN is
 required. Keyboard navigation, scrollable tables, and responsive charts work on
 small screens. Refresh pages to see new feedback. Stop with Ctrl-C for graceful
 shutdown; restarting reconnects to persisted results.

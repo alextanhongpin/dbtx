@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"uuid"
 )
@@ -33,6 +34,14 @@ func Micros(d time.Duration) int64 { return int64(d / time.Microsecond) }
 
 // Timeout formats d for durable.set_local_timeouts.
 func Timeout(d time.Duration) string { return fmt.Sprintf("%dms", max(int64(1), d.Milliseconds())) }
+
+// Text makes s storable in a text or jsonb column by replacing invalid UTF-8
+// and NUL, which PostgreSQL rejects, with U+FFFD. Use it for error messages:
+// they often quote remote input, and one that cannot be stored would keep the
+// failure itself, and so the retry limit, from being recorded.
+func Text(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
+}
 
 // NewID returns a time-ordered UUID.
 func NewID() uuid.UUID { return uuid.NewV7() }

@@ -334,7 +334,7 @@ func (i *Inbox) drainLocked(ctx context.Context, source, key string, last int64,
 
 func (i *Inbox) recordFailure(ctx context.Context, m Message, applyErr error) (*DrainError, error) {
 	r, err := i.q(ctx).RecordBufferedFailure(ctx, postgres.RecordBufferedFailureParams{
-		LastError: applyErr.Error(), MaxAttempts: int32(i.cfg.MaxAttempts),
+		LastError: pg.Text(applyErr.Error()), MaxAttempts: int32(i.cfg.MaxAttempts),
 		Source: m.Source, AggregateKey: m.AggregateKey, Seq: m.Seq,
 	})
 	if err != nil {
