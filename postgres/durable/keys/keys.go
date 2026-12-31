@@ -438,7 +438,7 @@ func (c *Claim) abort(ctx context.Context, cause error) (State, error) {
 	}
 	msg := "aborted"
 	if cause != nil {
-		msg = cause.Error()
+		msg = pg.Text(cause.Error())
 	}
 	var delay time.Duration
 	if d, ok := durable.RetryDelay(cause); ok {

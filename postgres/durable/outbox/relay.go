@@ -378,7 +378,7 @@ func (r *Relay) failEvent(ctx context.Context, owner string, e eventRow, t Topic
 	} else {
 		r.observe(ctx, durable.EventRetryScheduled, e.topic, e.id.String(), 0, perr)
 	}
-	msg := perr.Error()
+	msg := pg.Text(perr.Error())
 	rctx, cancel := r.recordCtx(ctx)
 	defer cancel()
 	_, err := e.lease(owner).Finish(rctx, r.q(), engine.Finish{
@@ -662,7 +662,7 @@ func (r *Relay) headFailed(ctx context.Context, s *stream, t TopicConfig, head e
 	attempts := s.attempts + 1
 	ctx, cancel := r.recordCtx(ctx)
 	defer cancel()
-	msg := perr.Error()
+	msg := pg.Text(perr.Error())
 	finish := func(ctx context.Context, q *postgres.Queries, f engine.Finish) error {
 		ok, err := s.lease().Finish(ctx, q, f)
 		if err != nil {

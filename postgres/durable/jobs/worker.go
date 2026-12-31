@@ -656,7 +656,7 @@ func (w *Worker) recordFailure(ctx context.Context, q *postgres.Queries, e *Exec
 	if err != nil {
 		return err
 	}
-	msg := herr.Error()
+	msg := pg.Text(herr.Error())
 	if cancelReq {
 		return w.cancelled(ctx, q, e, msg)
 	}
