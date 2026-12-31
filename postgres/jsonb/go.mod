@@ -15,7 +15,7 @@ require (
 	github.com/DATA-DOG/go-txdb v0.2.1 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/Nvveen/Gotty v0.0.0-20120604004816-cd527374f1e5 // indirect
-	github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231001336-3bb6a589a40b // indirect
+	github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231011018-fb9908ef1ea5 // indirect
 	github.com/alextanhongpin/testdump/pkg/diff v0.0.0-20250703151453-77514452c9aa // indirect
 	github.com/alextanhongpin/testdump/pkg/file v0.0.0-20250703151453-77514452c9aa // indirect
 	github.com/alextanhongpin/testdump/pkg/reviver v0.0.0-20250703151453-77514452c9aa // indirect

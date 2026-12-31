@@ -18,6 +18,8 @@ github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.1 h1:tONxboe/RMVwEZuRQ
 github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.1/go.mod h1:E4anxDg6Pzoz0VcVJ30mm8m3+FBk7WzJpg4RtC+UkFo=
 github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231001336-3bb6a589a40b h1:5M+AJTrYnpwLboNIAAOPNw60opTZnOx3lCLCV04NaVY=
 github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231001336-3bb6a589a40b/go.mod h1:I0QEiwTn9MiqRDsSphD700id5SARD4sei0g7mj09er4=
+github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231011018-fb9908ef1ea5 h1:HVH6SOBmADjeTUyjOxi1/7nN0VtGH1ouY90rBEC85Ms=
+github.com/alextanhongpin/dbtx/testing/testcontainer v0.0.2-0.20261231011018-fb9908ef1ea5/go.mod h1:I0QEiwTn9MiqRDsSphD700id5SARD4sei0g7mj09er4=
 github.com/alextanhongpin/testdump/pkg/diff v0.0.0-20250703151453-77514452c9aa h1:gpvwd3l+qtois4hLUjBFNv8doVPKOELQLzX+WmJlWpE=
 github.com/alextanhongpin/testdump/pkg/diff v0.0.0-20250703151453-77514452c9aa/go.mod h1:G2g+ua+3rXatKhXe8pvP7QopFCVJ/y+0hGuqIEZ4Pio=
 github.com/alextanhongpin/testdump/pkg/file v0.0.0-20250703151453-77514452c9aa h1:4wsJIOw/NV/HnxLNPlkBbkfGkRIVD+5wjAQQqOfXNjM=
