@@ -40,7 +40,14 @@ func init() {
 	})
 }
 
+// New opens the SQLite database at path. An empty path opens a temporary
+// database, which is deleted when its connection is closed.
 func New(path string) (*sql.DB, error) {
+	if path == "" {
+		// The driver treats a leading "?" as part of the file name, so the options
+		// below would be ignored. An empty URI path also means a temporary database.
+		path = "file:"
+	}
 	// Replace with "sqlite" if using a pure Go driver, or "sqlite3" for CGO
 	dsn := path + "?" +
 		"_pragma=journal_mode(WAL)" + // Enable Write-Ahead Logging for concurent reading.

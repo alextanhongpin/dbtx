@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -42,6 +43,40 @@ func TestNew(t *testing.T) {
 		}
 		if got := db.Stats().MaxOpenConnections; got != 1 {
 			t.Errorf("max open connections: got %d, want 1", got)
+		}
+	})
+
+	t.Run("empty path", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		db, err := sqlite.New("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for pragma, want := range map[string]string{
+			"busy_timeout": "5000",
+			"synchronous":  "1", // NORMAL
+			"foreign_keys": "1",
+			"temp_store":   "2", // MEMORY
+			"cache_size":   "-64000",
+		} {
+			var got string
+			if err := db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
+				t.Errorf("%s: %v", pragma, err)
+			} else if got != want {
+				t.Errorf("%s: got %s, want %s", pragma, got, want)
+			}
+		}
+		if _, err := db.Exec(`CREATE TABLE t (id INTEGER)`); err != nil {
+			t.Error(err)
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != 0 {
+			t.Errorf("created %v in the working directory", files)
 		}
 	})
 
